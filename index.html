@@ -1224,11 +1224,9 @@ body.scrolled .bar{box-shadow:0 12px 26px -24px rgba(13,17,23,1)}
       <input id="rPw" type="password" autocomplete="new-password">
       <div class="pw-meter" id="pwMeter" data-s="0" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <ul class="pw-rules" id="pwRules">
-        <li data-r="len">١٢ حرفًا على الأقل</li>
-        <li data-r="lower">حرف صغير (a-z)</li>
-        <li data-r="upper">حرف كبير (A-Z)</li>
-        <li data-r="digit">رقم (0-9)</li>
-        <li data-r="sym">رمز مثل ! @ # $ %</li>
+        <li data-r="len">٦ حروف على الأقل</li>
+        <li data-r="letter">حرف واحد على الأقل</li>
+        <li data-r="digit">رقم واحد على الأقل</li>
         <li data-r="nouser">ما تحتويش على اسم المستخدم</li>
       </ul>
 
@@ -3323,145 +3321,233 @@ else init();
 </script>
 <script id="auth-script">
 (function(){
-  'use strict';
-  var KEY='bp_account', SESS='bp_session', FAIL='bp_fail', ITER=600000;
-  var enc=new TextEncoder();
-  var auth=document.getElementById('auth');
-  function $(id){return document.getElementById(id);}
-  function msg(t,ok){var m=$('authMsg');m.textContent=t||'';m.className='auth-msg'+(ok?' ok':'');}
-  function b64(u8){var s='';for(var i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return btoa(s);}
-  function unb64(s){var r=atob(s),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a;}
-  function fold(s){return String(s||'').replace(/[٠-٩]/g,function(d){return String(d.charCodeAt(0)-1632);}).replace(/[۰-۹]/g,function(d){return String(d.charCodeAt(0)-1776);});}
-  function normContact(s){
-    s=fold(s).trim();
-    if(s.indexOf('@')>=0) return {k:'email',v:s.toLowerCase()};
-    return {k:'phone',v:s.replace(/[\s\-()]/g,'')};
-  }
-  function validContact(c){
-    return c.k==='email' ? /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(c.v) : /^\+?\d{8,15}$/.test(c.v);
-  }
-  function validUser(u){return /^[A-Za-z0-9_\u0600-\u06FF]{3,20}$/.test(u);}
-  function rules(pw,u){
-    return {
-      len:pw.length>=12,
-      lower:/[a-z]/.test(pw),
-      upper:/[A-Z]/.test(pw),
-      digit:/[0-9]/.test(pw),
-      sym:/[^A-Za-z0-9\u0600-\u06FF\s]/.test(pw),
-      nouser:(u.length>=3)?pw.toLowerCase().indexOf(u.toLowerCase())<0:true
-    };
-  }
-  function allOk(r){return Object.keys(r).every(function(k){return r[k];});}
-  function derive(pw,salt,iter){
-    return crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveBits']).then(function(k){
-      return crypto.subtle.deriveBits({name:'PBKDF2',salt:salt,iterations:iter,hash:'SHA-256'},k,256);
-    }).then(function(bits){return b64(new Uint8Array(bits));});
-  }
-  function getAcc(){try{return JSON.parse(localStorage.getItem(KEY)||'null');}catch(e){return null;}}
-  function getFail(){try{return JSON.parse(localStorage.getItem(FAIL)||'{"n":0,"until":0}');}catch(e){return {n:0,until:0};}}
-  function busy(btn,on,label){btn.disabled=on;btn.textContent=on?'لحظة...':label;}
+'use strict';
+/* الحسابات: تسجيل ودخول عاديين. أكتر من حساب على نفس الجهاز،
+   والإدارة بقت جزء من الحساب نفسه بدل كلمة سر إدارة منفصلة. */
+var KEY='bp_account', AKEYS='bp_accounts_v1', SESS='bp_session', ASESS='bp_admin_session', FAIL='bp_fail', ITER=600000;
+var ADMINS=['3zab111'];
+var enc=new TextEncoder();
+var auth=document.getElementById('auth');
+function $(id){return document.getElementById(id);}
+function msg(t,ok){var m=$('authMsg');if(!m)return;m.textContent=t||'';m.className='auth-msg'+(ok?' ok':'');}
+function b64(u8){var s='';for(var i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return btoa(s);}
+function unb64(s){var r=atob(s),a=new Uint8Array(r.length),i;for(i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a;}
+function fold(s){return String(s||'').replace(/[٠-٩]/g,function(d){return String(d.charCodeAt(0)-1632);}).replace(/[۰-۹]/g,function(d){return String(d.charCodeAt(0)-1776);});}
+function normContact(s){
+  s=fold(s).trim();
+  if(s.indexOf('@')>=0) return {k:'email',v:s.toLowerCase()};
+  return {k:'phone',v:s.replace(/[\s\-()]/g,'')};
+}
+function validContact(c){
+  return c.k==='email' ? /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(c.v) : /^\+?\d{8,15}$/.test(c.v);
+}
+function validUser(u){return /^[A-Za-z0-9_\u0600-\u06FF]{3,20}$/.test(u);}
+function rules(pw,u){
+  return {
+    len:pw.length>=6,
+    letter:/[A-Za-z\u0600-\u06FF]/.test(pw),
+    digit:/[0-9]/.test(pw),
+    nouser:(u.length>=3)?pw.toLowerCase().indexOf(u.toLowerCase())<0:true
+  };
+}
+var RULE_TXT={len:'٦ حروف على الأقل',letter:'حرف واحد على الأقل',digit:'رقم واحد على الأقل',nouser:'ما تحتويش على اسم المستخدم'};
+function ruleMsg(r){
+  var miss=Object.keys(r).filter(function(k){return !r[k];}).map(function(k){return RULE_TXT[k]||k;});
+  return 'كلمة المرور ناقصة: '+miss.join(' · ');
+}
+function allOk(r){return Object.keys(r).every(function(k){return r[k];});}
+function derive(pw,salt,iter){
+  return crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveBits']).then(function(k){
+    return crypto.subtle.deriveBits({name:'PBKDF2',salt:salt,iterations:iter||ITER,hash:'SHA-256'},k,256);
+  }).then(function(bits){return b64(new Uint8Array(bits));});
+}
+function getFail(){try{return JSON.parse(localStorage.getItem(FAIL)||'{"n":0,"until":0}');}catch(e){return {n:0,until:0};}}
+function busy(btn,on,label){btn.disabled=on;btn.textContent=on?'لحظة...':label;}
 
-  function renderMeter(){
-    var pw=$('rPw').value, r=rules(pw,$('rUser').value.trim()), n=0;
-    Object.keys(r).forEach(function(k){
-      var li=document.querySelector('#pwRules [data-r="'+k+'"]');
-      if(li) li.classList.toggle('ok',!!r[k]);
-      if(r[k]) n++;
-    });
-    var s=!pw?0:(n>=6?4:n===5?3:n>=3?2:1);
-    $('pwMeter').setAttribute('data-s',s);
-    return r;
-  }
-
-  function setTab(mode){
-    var reg=mode==='reg';
-    $('tabReg').classList.toggle('on',reg);
-    $('tabLog').classList.toggle('on',!reg);
-    $('regForm').hidden=!reg;
-    $('logForm').hidden=reg;
-    $('authTitle').textContent=reg?'إنشاء حساب':'تسجيل الدخول';
-    $('authSub').textContent=reg?'أنشئ حسابك لتفتح مشروعك على هذا الجهاز. كلمة المرور بتتخزن مشفّرة، ومش بتتخزن كما هي.':'ادخل بالحساب اللي أنشأته على هذا الجهاز.';
-    msg('');
-  }
-
-  function finish(){
-    auth.hidden=true;
-    msg('');
-  }
-
-  $('tabReg').addEventListener('click',function(){setTab('reg');});
-  $('tabLog').addEventListener('click',function(){setTab('log');});
-  $('rPw').addEventListener('input',renderMeter);
-  $('rUser').addEventListener('input',renderMeter);
-
-  $('regForm').addEventListener('submit',function(e){
-    e.preventDefault();
-    var u=$('rUser').value.trim(), c=normContact($('rContact').value);
-    var pw=$('rPw').value, pw2=$('rPw2').value;
-    if(getAcc()){msg('فيه حساب محفوظ على الجهاز ده. سجّل الدخول بيه.');setTab('log');return;}
-    if(!validUser(u)){msg('اسم المستخدم لازم يكون من ٣ لـ ٢٠ حرف (حروف أو أرقام أو _).');return;}
-    if(!c.v||!validContact(c)){msg('اكتب بريد إلكتروني صحيح أو رقم هاتف صحيح.');return;}
-    var r=renderMeter();
-    if(!allOk(r)){msg('كلمة المرور لازم تستوفي كل الشروط اللي تحتها.');return;}
-    if(pw!==pw2){msg('تأكيد كلمة المرور مش مطابق.');return;}
-    var btn=$('regBtn'); busy(btn,true,'إنشاء الحساب');
-    var salt=crypto.getRandomValues(new Uint8Array(16));
-    derive(pw,salt,ITER).then(function(h){
-      localStorage.setItem(KEY,JSON.stringify({v:1,u:u,ck:c.k,cv:c.v,s:b64(salt),h:h,i:ITER}));
-      sessionStorage.setItem(SESS,u);
-      $('regForm').reset(); renderMeter();
-      finish();
-    }).catch(function(){msg('حصل خطأ وأنت بتنشئ الحساب، جرّب تاني.');})
-      .then(function(){busy(btn,false,'إنشاء الحساب');});
-  });
-
-  $('logForm').addEventListener('submit',function(e){
-    e.preventDefault();
-    var acc=getAcc();
-    if(!acc){msg('مفيش حساب على الجهاز ده. أنشئ حساب جديد.');setTab('reg');return;}
-    var f=getFail();
-    if(f.until>Date.now()){msg('محاولات كتير. استنى '+Math.ceil((f.until-Date.now())/1000)+' ثانية وجرّب تاني.');return;}
-    var id=$('lId').value.trim(), pw=$('lPw').value;
-    var c=normContact(id);
-    var idOk=(id.toLowerCase()===acc.u.toLowerCase())||(c.k===acc.ck&&c.v===acc.cv);
-    var btn=$('logBtn'); busy(btn,true,'دخول');
-    derive(pw,unb64(acc.s),acc.i).then(function(h){
-      if(idOk && h===acc.h){
-        localStorage.removeItem(FAIL);
-        sessionStorage.setItem(SESS,acc.u);
-        finish();
-      }else{
-        var n=(f.n||0)+1;
-        localStorage.setItem(FAIL,JSON.stringify({n:n>=5?0:n,until:n>=5?Date.now()+30000:0}));
-        msg('البيانات مش مطابقة. اتأكد من الاسم والبريد/الهاتف وكلمة المرور.');
+/* ---------- مخزن الحسابات (أكتر من حساب على الجهاز) ---------- */
+function loadDB(){
+  var d=null;
+  try{d=JSON.parse(localStorage.getItem(AKEYS)||'null');}catch(e){}
+  if(!d||typeof d!=='object'||!d.accs||typeof d.accs!=='object') d={v:1,owner:'',accs:{}};
+  if(!Object.keys(d.accs).length){
+    try{
+      var old=JSON.parse(localStorage.getItem(KEY)||'null');
+      if(old&&old.u&&old.h&&old.s){
+        d.accs[String(old.u).toLowerCase()]={u:old.u,ck:old.ck,cv:old.cv,s:old.s,h:old.h,i:old.i||ITER,at:Date.now()};
+        d.owner=old.u; saveDB(d);
       }
-    }).catch(function(){msg('حصل خطأ، جرّب تاني.');})
-      .then(function(){busy(btn,false,'دخول');});
+    }catch(e){}
+  }
+  return d;
+}
+function saveDB(d){try{localStorage.setItem(AKEYS,JSON.stringify(d));}catch(e){}}
+function accByUser(u){var d=loadDB();return d.accs[String(u||'').toLowerCase()]||null;}
+function accById(id){
+  var s=String(id||'').trim(); if(!s)return null;
+  var a=accByUser(s); if(a)return a;
+  var c=normContact(s), d=loadDB(), k;
+  for(k in d.accs){ if(d.accs[k].ck===c.k && d.accs[k].cv===c.v) return d.accs[k]; }
+  return null;
+}
+function addAcc(rec){
+  var d=loadDB();
+  d.accs[String(rec.u).toLowerCase()]=rec;
+  if(!d.owner)d.owner=rec.u;
+  saveDB(d);
+  try{localStorage.setItem(KEY,JSON.stringify({v:1,u:rec.u,ck:rec.ck,cv:rec.cv,s:rec.s,h:rec.h,i:rec.i}));}catch(e){}
+}
+function isAdminUser(u){
+  var d=loadDB(), s=String(u||'').toLowerCase();
+  if(ADMINS.indexOf(s)>=0)return true;
+  return !!(d.owner&&String(d.owner).toLowerCase()===s);
+}
+function setSession(u){
+  sessionStorage.setItem(SESS,u);
+  if(isAdminUser(u))sessionStorage.setItem(ASESS,'1'); else sessionStorage.removeItem(ASESS);
+  syncAdmTab();
+}
+function clearSession(){sessionStorage.removeItem(SESS);sessionStorage.removeItem(ASESS);syncAdmTab();}
+/* تبويب الإدارة في المحفظة يظهر لحساب المسؤول بس */
+function syncAdmTab(){
+  var b=document.querySelector('#wal [data-wt="adm"]');
+  if(b)b.hidden=!sessionStorage.getItem(ASESS);
+}
+
+/* ---------- واجهة التسجيل/الدخول ---------- */
+function setTab(mode,keepMsg){
+  var reg=mode==='reg';
+  $('tabReg').classList.toggle('on',reg);
+  $('tabLog').classList.toggle('on',!reg);
+  $('regForm').hidden=!reg;
+  $('logForm').hidden=reg;
+  $('authTitle').textContent=reg?'إنشاء حساب':'تسجيل الدخول';
+  $('authSub').textContent=reg?'أنشئ حسابك لتفتح مشروعك على هذا الجهاز. كلمة المرور بتتخزن مشفّرة، ومش بتتخزن كما هي.':'ادخل باسم المستخدم أو البريد أو الهاتف وكلمة المرور.';
+  if(!keepMsg)msg('');
+}
+function finish(){auth.hidden=true;msg('');}
+function renderMeter(){
+  var pw=$('rPw').value, r=rules(pw,$('rUser').value.trim()), n=0;
+  Object.keys(r).forEach(function(k){
+    var li=document.querySelector('#pwRules [data-r="'+k+'"]');
+    if(li) li.classList.toggle('ok',!!r[k]);
+    if(r[k]) n++;
   });
+  var s=!pw?0:(n>=4?4:n===3?3:n>=2?2:1);
+  $('pwMeter').setAttribute('data-s',s);
+  return r;
+}
 
-  /* account actions inside the existing file menu */
-  var list=document.querySelector('.menu-list');
-  if(list){
-    var sep=document.createElement('div'); sep.className='sep';
-    var lo=document.createElement('button'); lo.type='button'; lo.id='logoutBtn'; lo.textContent='تسجيل الخروج';
-    var del=document.createElement('button'); del.type='button'; del.id='delAccBtn'; del.textContent='حذف الحساب من هذا الجهاز';
-    list.appendChild(sep); list.appendChild(lo); list.appendChild(del);
-    lo.addEventListener('click',function(){sessionStorage.removeItem(SESS);location.reload();});
-    del.addEventListener('click',function(){
-      if(!confirm('هيتحذف الحساب من الجهاز ده. متأكد؟')) return;
-      localStorage.removeItem(KEY); localStorage.removeItem(FAIL);
-      sessionStorage.removeItem(SESS); location.reload();
-    });
-  }
+$('tabReg').addEventListener('click',function(){setTab('reg');});
+$('tabLog').addEventListener('click',function(){setTab('log');});
+$('rPw').addEventListener('input',renderMeter);
+$('rUser').addEventListener('input',renderMeter);
 
-  /* gate */
-  var acc=getAcc();
-  if(acc && sessionStorage.getItem(SESS)){
-    auth.hidden=true;
-  }else{
-    auth.hidden=false;
-    setTab(acc?'log':'reg');
+/* اقتراح أسماء الحسابات الموجودة على الجهاز في خانة الدخول */
+function refreshList(){
+  var d=loadDB(), dl=document.getElementById('accList');
+  if(!dl){dl=document.createElement('datalist');dl.id='accList';document.body.appendChild(dl);}
+  dl.innerHTML='';
+  Object.keys(d.accs).forEach(function(k){
+    var o=document.createElement('option'); o.value=d.accs[k].u; dl.appendChild(o);
+  });
+  var li=$('lId'); if(li)li.setAttribute('list','accList');
+}
+
+$('regForm').addEventListener('submit',function(e){
+  e.preventDefault();
+  var u=$('rUser').value.trim(), c=normContact($('rContact').value);
+  var pw=$('rPw').value, pw2=$('rPw2').value;
+  if(accByUser(u)){
+    $('lId').value=u; $('lPw').value='';
+    setTab('log');
+    msg('فيه حساب بالاسم "'+u+'" على الجهاز ده. اكتب كلمة المرور وادخل.');
+    return;
   }
+  if(!validUser(u)){msg('اسم المستخدم لازم يكون من ٣ لـ ٢٠ حرف (حروف أو أرقام أو _).');return;}
+  if(!c.v||!validContact(c)){msg('اكتب بريد إلكتروني صحيح أو رقم هاتف صحيح.');return;}
+  var r=renderMeter();
+  if(!allOk(r)){msg(ruleMsg(r));return;}
+  if(pw!==pw2){msg('تأكيد كلمة المرور مش مطابق.');return;}
+  var btn=$('regBtn'); busy(btn,true,'إنشاء الحساب');
+  var salt=crypto.getRandomValues(new Uint8Array(16));
+  derive(pw,salt,ITER).then(function(h){
+    addAcc({u:u,ck:c.k,cv:c.v,s:b64(salt),h:h,i:ITER,at:Date.now()});
+    setSession(u);
+    $('regForm').reset(); renderMeter(); refreshList();
+    finish();
+  }).catch(function(){msg('حصل خطأ وأنت بتنشئ الحساب، جرّب تاني.');})
+    .then(function(){busy(btn,false,'إنشاء الحساب');});
+});
+
+$('logForm').addEventListener('submit',function(e){
+  e.preventDefault();
+  var f=getFail();
+  if(f.until>Date.now()){msg('محاولات كتير. استنى '+Math.ceil((f.until-Date.now())/1000)+' ثانية وجرّب تاني.');return;}
+  var id=$('lId').value.trim(), pw=$('lPw').value;
+  if(!id){msg('اكتب اسم المستخدم أو البريد أو الهاتف.');return;}
+  var acc=accById(id);
+  if(!acc){
+    var c=normContact(id);
+    $('rUser').value=validUser(id)?id:'';
+    if(validContact(c))$('rContact').value=id;
+    setTab('reg');
+    msg('مفيش حساب "'+id+'" على الجهاز ده — اعمله دلوقتي بنفس كلمة المرور.');
+    return;
+  }
+  var btn=$('logBtn'); busy(btn,true,'دخول');
+  derive(pw,unb64(acc.s),acc.i).then(function(h){
+    if(h===acc.h){
+      localStorage.removeItem(FAIL);
+      setSession(acc.u);
+      refreshList();
+      finish();
+    }else{
+      var n=(f.n||0)+1;
+      localStorage.setItem(FAIL,JSON.stringify({n:n>=5?0:n,until:n>=5?Date.now()+30000:0}));
+      msg('كلمة المرور مش مطابقة لحساب "'+acc.u+'". جرّب تاني.');
+    }
+  }).catch(function(){msg('حصل خطأ، جرّب تاني.');})
+    .then(function(){busy(btn,false,'دخول');});
+});
+
+/* account actions inside the existing file menu */
+var list=document.querySelector('.menu-list');
+if(list){
+  var sep=document.createElement('div'); sep.className='sep';
+  var lo=document.createElement('button'); lo.type='button'; lo.id='logoutBtn'; lo.textContent='تسجيل الخروج';
+  var del=document.createElement('button'); del.type='button'; del.id='delAccBtn'; del.textContent='حذف الحساب من هذا الجهاز';
+  list.appendChild(sep); list.appendChild(lo); list.appendChild(del);
+  lo.addEventListener('click',function(){clearSession();location.reload();});
+  del.addEventListener('click',function(){
+    var u=sessionStorage.getItem(SESS)||(loadDB().owner||'');
+    if(!confirm('هيتحذف حساب "'+u+'" من الجهاز ده. متأكد؟')) return;
+    var d=loadDB();
+    if(u) delete d.accs[String(u).toLowerCase()];
+    if(String(d.owner).toLowerCase()===String(u).toLowerCase()) d.owner=Object.keys(d.accs)[0]||'';
+    saveDB(d);
+    try{localStorage.removeItem(KEY);}catch(e){}
+    localStorage.removeItem(FAIL);
+    clearSession(); location.reload();
+  });
+}
+
+/* gate */
+var d0=loadDB(), n0=Object.keys(d0.accs).length, su=sessionStorage.getItem(SESS);
+if(n0 && su && accByUser(su)){
+  auth.hidden=true;
+  if(isAdminUser(su))sessionStorage.setItem(ASESS,'1');
+}else{
+  clearSession();
+  auth.hidden=false;
+  setTab(n0?'log':'reg');
+}
+refreshList();
+syncAdmTab();
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',syncAdmTab);
+else setTimeout(syncAdmTab,0);
+setTimeout(syncAdmTab,250);
+setTimeout(syncAdmTab,900);
+window.__syncAdmTab=syncAdmTab;
 })();
 </script>
 <script id="wallet-script">
@@ -3576,55 +3662,9 @@ else init();
   function renderAdm(){
     var box=$('wt-adm'); box.textContent='';
     if(!isAdmin()){
-      var acc=getAdm();
-      var f=document.createElement('form'); f.noValidate=true;
-      if(!acc){
-        f.innerHTML='<p class="wal-msg">أول مرة تدخل الإدارة على الجهاز ده: اختار كلمة سر للإدارة. بتتخزن مشفّرة على الجهاز ده بس، ومش موجودة في الملف.</p>'+
-          '<label for="aP">كلمة سر الإدارة</label><input id="aP" type="password" autocomplete="new-password">'+
-          '<label for="aP2">تأكيد كلمة السر</label><input id="aP2" type="password" autocomplete="new-password">'+
-          '<button type="submit" class="wal-go" id="aBtn">تفعيل الإدارة</button><div class="wal-msg" id="aMsg" role="alert"></div>';
-      }else{
-        f.innerHTML='<label for="aP">كلمة سر الإدارة</label><input id="aP" type="password" autocomplete="current-password">'+
-          '<button type="submit" class="wal-go" id="aBtn">دخول الإدارة</button>'+
-          '<button type="button" class="wal-go" id="aRst">نسيت كلمة السر</button>'+
-          '<div class="wal-msg" id="aMsg" role="alert"></div>';
-      }
-      box.appendChild(f);
-      if(!acc){
-        f.addEventListener('submit',function(e){
-          e.preventDefault();
-          var btn=$('aBtn'), msg=$('aMsg'), p=$('aP').value, p2=$('aP2').value;
-          if(String(p).length<8){msg.textContent='كلمة السر لازم ٨ حروف أو أكتر.';return;}
-          if(p!==p2){msg.textContent='التأكيد مش مطابق.';return;}
-          btn.disabled=true;
-          var salt=crypto.getRandomValues(new Uint8Array(16));
-          derive(p,b64(salt)).then(function(h){
-            localStorage.setItem(AKEY,JSON.stringify({v:1,s:b64(salt),h:h,i:ITER}));
-            sessionStorage.setItem(ASESS,'1');
-            renderAdm();
-          }).catch(function(){msg.textContent='حصل خطأ، جرّب تاني.';btn.disabled=false;});
-        });
-      }else{
-        f.addEventListener('submit',function(e){
-          e.preventDefault();
-          var btn=$('aBtn'), msg=$('aMsg');
-          btn.disabled=true;
-          derive($('aP').value,acc.s).then(function(h){
-            if(h===acc.h){sessionStorage.setItem(ASESS,'1');renderAdm();}
-            else{msg.textContent='كلمة السر مش صح.';btn.disabled=false;}
-          }).catch(function(){msg.textContent='حصل خطأ، جرّب تاني.';btn.disabled=false;});
-        });
-        var rst=$('aRst');
-        if(rst)rst.addEventListener('click',function(){
-          if(!confirm('هتتصفّر كلمة سر الإدارة على الجهاز ده وتقدر تحدد واحدة جديدة. متأكد؟'))return;
-          localStorage.removeItem(AKEY); renderAdm();
-        });
-      }
+      box.appendChild(el('p','wal-msg','الإدارة بتظهر لحساب المسؤول بس. ادخل بحساب المسؤول من تسجيل الدخول العادي.'));
       return;
     }
-    var out=el('button','wal-go','تسجيل خروج الإدارة'); out.type='button';
-    out.addEventListener('click',function(){sessionStorage.removeItem(ASESS);renderAdm();});
-    box.appendChild(out);
     var d=store();
     box.appendChild(el('div','wal-h','طلبات الشحن قيد المراجعة'));
     var pend=d.requests.filter(function(r){return r.status==='pending';});
@@ -3664,13 +3704,6 @@ else init();
   document.querySelectorAll('#wal [data-wt]').forEach(function(b){
     b.addEventListener('click',function(){showTab(b.getAttribute('data-wt'));});
   });
-  var authCard=document.querySelector('#auth .auth-card');
-  if(authCard){
-    var ab=document.createElement('button'); ab.type='button'; ab.id='authAdmin'; ab.textContent='دخول الإدارة';
-    ab.style.cssText='display:block;margin:14px auto 0;border:0;background:none;color:var(--o);font:inherit;font-size:12.5px;text-decoration:underline;cursor:pointer';
-    ab.addEventListener('click',function(){openWallet();wal.style.zIndex='10000';showTab('adm');});
-    authCard.appendChild(ab);
-  }
   var list=document.querySelector('.menu-list');
   if(list){
     var item=document.createElement('button'); item.type='button'; item.id='walletBtn'; item.textContent='المحفظة والرصيد';
