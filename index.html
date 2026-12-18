@@ -1215,6 +1215,20 @@ body.scrolled .bar{box-shadow:0 12px 26px -24px rgba(13,17,23,1)}
 .pl-pk{grid-template-columns:repeat(auto-fill,minmax(110px,1fr));margin:14px 0 4px}
 .pl-pk .pk-card{padding:14px 8px;border-radius:16px}
 </style>
+<style id="walpage-style">
+@media (max-width:430px){
+  .tabs{gap:1px}
+  .tabs button{padding:7px 6px;font-size:11px;letter-spacing:-.2px;white-space:nowrap}
+}
+@media (max-width:360px){
+  .tabs button{padding:7px 4px;font-size:10px}
+}
+#wallet{padding:0 0 18px}
+#wal.in-page{position:static;inset:auto;display:block;background:none;padding:0;box-shadow:none;z-index:auto}
+#wal.in-page .wal-card{box-shadow:none;background:none;border-radius:0;max-width:none;width:auto;padding:0}
+#wal.in-page #walClose{display:none}
+#wal.in-page .wal-hd{padding:8px 2px 2px}
+</style>
 </head>
 <body>
 <div id="auth" hidden>
@@ -1278,7 +1292,8 @@ body.scrolled .bar{box-shadow:0 12px 26px -24px rgba(13,17,23,1)}
   <section id="pick"></section>
   <section id="editor" style="display:none"></section>
   <section id="lib" style="display:none"></section>
-  <section id="plans" style="display:none"></section>
+  <section id="wallet" style="display:none"></section>
+<section id="plans" style="display:none"></section>
   <section id="preview" style="display:none">
     <div class="pvbar">
       <div class="row"><button class="btn ghost" id="pvBack">رجوع</button><button class="btn primary" id="pvPdf">حفظ PDF</button><button class="btn" id="pvSave">حفظ في أبحاثي</button><button class="btn" id="delivDl" style="display:none">تنزيل ملف المنتج</button></div>
@@ -1294,6 +1309,7 @@ body.scrolled .bar{box-shadow:0 12px 26px -24px rgba(13,17,23,1)}
     <button data-view="preview">معاينة</button>
     <button data-view="lib">أبحاثي</button>
     <button data-view="plans">الباقات</button>
+    <button data-view="wallet">المحفظة</button>
 </nav>
 
 <input type="file" id="fileIn" accept="application/json,.json" hidden>
@@ -3845,7 +3861,7 @@ function openProject(sid,n){
 /* ---------- المحفظة ---------- */
 var wal=null;
 function buildWallet(){
-  wal=mk('div',''); wal.id='wal'; wal.hidden=true;
+  wal=mk('div','in-page'); wal.id='wal'; wal.hidden=false;
   wal.innerHTML='<div class="wal-card" role="dialog" aria-modal="true" aria-labelledby="walTitle">'+
     '<div class="wal-hd"><h2 id="walTitle">المحفظة</h2><button type="button" id="walClose">إغلاق</button></div>'+
     '<div class="wal-tabs" role="tablist">'+
@@ -3857,7 +3873,8 @@ function buildWallet(){
     '<section id="wt-bal"></section><section id="wt-wal" hidden></section>'+
     '<section id="wt-store" hidden></section><section id="wt-adm" hidden></section>'+
   '</div>';
-  document.body.appendChild(wal);
+  var host=document.getElementById('wallet')||document.body;
+  host.appendChild(wal);
   $('walClose').addEventListener('click',function(){wal.hidden=true;});
   wal.addEventListener('click',function(e){if(e.target===wal)wal.hidden=true;});
   [].forEach.call(wal.querySelectorAll('[data-wt]'),function(b){
@@ -3866,6 +3883,7 @@ function buildWallet(){
 }
 function showTab(t){
   if(!wal)buildWallet();
+  window.__wt=t;
   [].forEach.call(wal.querySelectorAll('[data-wt]'),function(b){b.classList.toggle('on',b.getAttribute('data-wt')===t);});
   ['bal','wal','store','adm'].forEach(function(k){var x=$('wt-'+k);if(x)x.hidden=(k!==t);});
   if(t==='bal')renderBal();
@@ -3875,7 +3893,9 @@ function showTab(t){
 }
 function openWallet(tab){
   if(!wal)buildWallet();
-  wal.hidden=false;
+  if(typeof window.show==='function')window.show('wallet');
+  var host=document.getElementById('wallet');
+  if(host)host.style.display='block';
   refresh().then(function(){
     var a=wal.querySelector('[data-wt="adm"]');
     if(a)a.hidden=!ADMIN;
@@ -4156,6 +4176,16 @@ if(typeof _show==='function'){
     var pl=$('plans');
     if(pl)pl.style.display=(v==='plans')?'block':'none';
     if(v==='plans')renderPlans();
+    var wl=$('wallet');
+    if(wl)wl.style.display=(v==='wallet')?'block':'none';
+    if(v==='wallet'){
+      if(!wal)buildWallet();
+      refresh().then(function(){
+        var a=wal.querySelector('[data-wt="adm"]');
+        if(a)a.hidden=!ADMIN;
+        showTab(window.__wt||'bal');
+      });
+    }
     return r;
   };
 }
