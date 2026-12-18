@@ -3322,10 +3322,17 @@ else init();
 <script id="auth-script">
 (function(){
 'use strict';
-/* الحسابات: تسجيل ودخول عاديين. أكتر من حساب على نفس الجهاز،
-   والإدارة بقت جزء من الحساب نفسه بدل كلمة سر إدارة منفصلة. */
-var KEY='bp_account', AKEYS='bp_accounts_v1', SESS='bp_session', ASESS='bp_admin_session', FAIL='bp_fail', ITER=600000;
-var ADMINS=['3zab111'];
+/* حسابات على السيرفر (Firebase Auth + Realtime Database):
+   نفس الاسم وكلمة المرور بيدخلوا من أي جهاز أو متصفح.
+   كلمة المرور نفسها مش بتتخزن هنا ولا في الداتابيز — Firebase Auth بيخزنها مشفّرة،
+   وإحنا بنخزن بس الاسم والتواصل تحت /users/{uid}، وعلامة الأدمن تحت /admins/{uid}
+   (قراءة لنفس الحساب بس، والكتابة مقفولة على العملاء). */
+var CFG={
+  api:'AIzaSyC-vGlfh_RUQBHHWAV7DvQVbc4P1v3MHSg',
+  db:'https://x3-platform-abc19-default-rtdb.firebaseio.com',
+  dom:'3x3-users.example.com'
+};
+var KEY='bp_account', AKEYS='bp_accounts_v1', SESS='bp_session', ASESS='bp_admin_session', FAIL='bp_fail', ITER=600000, SKEY='bp_sess_v1';
 var enc=new TextEncoder();
 var auth=document.getElementById('auth');
 function $(id){return document.getElementById(id);}
@@ -3364,56 +3371,147 @@ function derive(pw,salt,iter){
 function getFail(){try{return JSON.parse(localStorage.getItem(FAIL)||'{"n":0,"until":0}');}catch(e){return {n:0,until:0};}}
 function busy(btn,on,label){btn.disabled=on;btn.textContent=on?'لحظة...':label;}
 
-/* ---------- مخزن الحسابات (أكتر من حساب على الجهاز) ---------- */
-function loadDB(){
-  var d=null;
-  try{d=JSON.parse(localStorage.getItem(AKEYS)||'null');}catch(e){}
-  if(!d||typeof d!=='object'||!d.accs||typeof d.accs!=='object') d={v:1,owner:'',accs:{}};
-  if(!Object.keys(d.accs).length){
-    try{
-      var old=JSON.parse(localStorage.getItem(KEY)||'null');
-      if(old&&old.u&&old.h&&old.s){
-        d.accs[String(old.u).toLowerCase()]={u:old.u,ck:old.ck,cv:old.cv,s:old.s,h:old.h,i:old.i||ITER,at:Date.now()};
-        d.owner=old.u; saveDB(d);
-      }
-    }catch(e){}
-  }
-  return d;
+/* ---------- بريد داخلي من اسم المستخدم (مش بريد حقيقي) ---------- */
+function emailFor(u){
+  u=String(u||'').trim();
+  if(/^[A-Za-z0-9_]{3,20}$/.test(u)) return u.toLowerCase()+'@'+CFG.dom;
+  var b=enc.encode(u), hx='', i;
+  for(i=0;i<b.length;i++) hx+=('0'+b[i].toString(16)).slice(-2);
+  return 'u-'+hx+'@'+CFG.dom;
 }
-function saveDB(d){try{localStorage.setItem(AKEYS,JSON.stringify(d));}catch(e){}}
-function accByUser(u){var d=loadDB();return d.accs[String(u||'').toLowerCase()]||null;}
-function accById(id){
-  var s=String(id||'').trim(); if(!s)return null;
-  var a=accByUser(s); if(a)return a;
-  var c=normContact(s), d=loadDB(), k;
-  for(k in d.accs){ if(d.accs[k].ck===c.k && d.accs[k].cv===c.v) return d.accs[k]; }
-  return null;
+
+/* ---------- نداءات Firebase ---------- */
+function authPost(path,body){
+  return fetch('https://identitytoolkit.googleapis.com/v1/accounts:'+path+'?key='+CFG.api,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+  }).then(function(r){
+    return r.json().then(function(j){
+      if(!r.ok){var e=new Error('auth');e.code=(j&&j.error&&j.error.message)||('http'+r.status);throw e;}
+      return j;
+    });
+  },function(){var e=new Error('net');e.code='NET';throw e;});
 }
-function addAcc(rec){
-  var d=loadDB();
-  d.accs[String(rec.u).toLowerCase()]=rec;
-  if(!d.owner)d.owner=rec.u;
-  saveDB(d);
-  try{localStorage.setItem(KEY,JSON.stringify({v:1,u:rec.u,ck:rec.ck,cv:rec.cv,s:rec.s,h:rec.h,i:rec.i}));}catch(e){}
+function dbGet(path,token){
+  return fetch(CFG.db+path+'.json?auth='+encodeURIComponent(token),{cache:'no-store'}).then(function(r){
+    if(!r.ok)return null;
+    return r.json();
+  },function(){return null;});
 }
-function isAdminUser(u){
-  var d=loadDB(), s=String(u||'').toLowerCase();
-  if(ADMINS.indexOf(s)>=0)return true;
-  return !!(d.owner&&String(d.owner).toLowerCase()===s);
+function dbPut(path,token,val){
+  return fetch(CFG.db+path+'.json?auth='+encodeURIComponent(token),{
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(val)
+  }).then(function(r){return r.ok;},function(){return false;});
 }
-function setSession(u){
-  sessionStorage.setItem(SESS,u);
-  if(isAdminUser(u))sessionStorage.setItem(ASESS,'1'); else sessionStorage.removeItem(ASESS);
+function refreshToken(s){
+  return fetch('https://securetoken.googleapis.com/v1/token?key='+CFG.api,{
+    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(s.ref)
+  }).then(function(r){
+    return r.json().then(function(j){
+      if(!r.ok){var e=new Error('refresh');e.code=(j&&j.error&&j.error.message)||('http'+r.status);throw e;}
+      return j;
+    });
+  },function(){var e=new Error('net');e.code='NET';throw e;})
+  .then(function(j){
+    s.id=j.id_token; s.ref=j.refresh_token||s.ref;
+    s.exp=Date.now()+(parseInt(j.expires_in,10)||3600)*1000-120000;
+    saveSess(s); return s;
+  });
+}
+
+/* ---------- الجلسة ---------- */
+function loadSess(){try{var s=JSON.parse(localStorage.getItem(SKEY)||'null');if(s&&s.uid&&s.u)return s;}catch(e){}return null;}
+function saveSess(s){try{localStorage.setItem(SKEY,JSON.stringify(s));}catch(e){}}
+function clearSess(){try{localStorage.removeItem(SKEY);}catch(e){}}
+function applySession(s){
+  sessionStorage.setItem(SESS,s.u);
+  if(s.admin)sessionStorage.setItem(ASESS,'1'); else sessionStorage.removeItem(ASESS);
   syncAdmTab();
 }
-function clearSession(){sessionStorage.removeItem(SESS);sessionStorage.removeItem(ASESS);syncAdmTab();}
-/* تبويب الإدارة في المحفظة يظهر لحساب المسؤول بس */
 function syncAdmTab(){
   var b=document.querySelector('#wal [data-wt="adm"]');
   if(b)b.hidden=!sessionStorage.getItem(ASESS);
 }
 
-/* ---------- واجهة التسجيل/الدخول ---------- */
+/* ---------- الحساب المحلي القديم (للترحيل بس) ---------- */
+function legacyAcc(u){
+  var k=String(u||'').toLowerCase(), d=null;
+  try{d=JSON.parse(localStorage.getItem(AKEYS)||'null');}catch(e){}
+  if(d&&d.accs&&d.accs[k])return d.accs[k];
+  try{
+    var o=JSON.parse(localStorage.getItem(KEY)||'null');
+    if(o&&o.u&&String(o.u).toLowerCase()===k)return {u:o.u,ck:o.ck,cv:o.cv,s:o.s,h:o.h,i:o.i||ITER};
+  }catch(e){}
+  return null;
+}
+function legacyUsers(){
+  var out=[], d=null;
+  try{d=JSON.parse(localStorage.getItem(AKEYS)||'null');}catch(e){}
+  if(d&&d.accs)Object.keys(d.accs).forEach(function(k){out.push(d.accs[k].u);});
+  try{
+    var o=JSON.parse(localStorage.getItem(KEY)||'null');
+    if(o&&o.u&&out.indexOf(o.u)<0)out.push(o.u);
+  }catch(e){}
+  return out;
+}
+function legacyCheck(acc,pw){
+  return derive(pw,unb64(acc.s),acc.i).then(function(h){return h===acc.h;},function(){return false;});
+}
+
+/* ---------- التسجيل ---------- */
+function doRegister(u,contact,pw){
+  var em=emailFor(u);
+  return authPost('signUp',{email:em,password:pw,returnSecureToken:true}).then(function(j){
+    var uid=j.localId, tok=j.idToken;
+    return dbPut('/users/'+uid,tok,{username:u,contact:contact,createdAt:Date.now()}).then(function(){
+      return dbGet('/admins/'+uid,tok).then(function(adm){
+        var s={u:u,uid:uid,id:tok,ref:j.refreshToken,exp:Date.now()+(parseInt(j.expiresIn,10)||3600)*1000-120000,admin:!!adm,at:Date.now()};
+        saveSess(s); applySession(s); return s;
+      });
+    });
+  });
+}
+
+/* ---------- الدخول (ومعاه ترحيل الحساب المحلي لو موجود) ---------- */
+function doLogin(u,pw){
+  var em=emailFor(u);
+  return authPost('signInWithPassword',{email:em,password:pw,returnSecureToken:true}).then(function(j){
+    var uid=j.localId, tok=j.idToken;
+    return dbGet('/admins/'+uid,tok).then(function(adm){
+      var s={u:u,uid:uid,id:tok,ref:j.refreshToken,exp:Date.now()+(parseInt(j.expiresIn,10)||3600)*1000-120000,admin:!!adm,at:Date.now()};
+      saveSess(s); applySession(s); return s;
+    });
+  }).catch(function(e){
+    if(e.code==='NET')throw e;
+    /* السيرفر ما يعرفش الحساب؟ لو فيه حساب محلي بنفس الباسورد نرفعه على السيرفر */
+    var acc=legacyAcc(u);
+    if(!acc)throw e;
+    return legacyCheck(acc,pw).then(function(ok){
+      if(!ok)throw e;
+      return doRegister(u,acc.cv,pw).then(function(s){s.migrated=true;return s;}).catch(function(e2){
+        if(e2.code==='EMAIL_EXISTS'){var x=new Error('mismatch');x.code='MISMATCH';throw x;}
+        throw e2;
+      });
+    });
+  });
+}
+
+function notice(text){
+  var d=document.createElement('div');
+  d.style.cssText='position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:9500;background:#15171b;color:#fff;border-radius:12px;padding:9px 14px;font:inherit;font-size:12.5px;font-weight:700;max-width:88vw;text-align:center';
+  d.textContent=text;
+  document.body.appendChild(d);
+  setTimeout(function(){d.remove();},4500);
+}
+function enterLocal(u){
+  sessionStorage.setItem(SESS,u);
+  sessionStorage.removeItem(ASESS);
+  syncAdmTab();
+  auth.hidden=true; msg('');
+  notice('وضع أوفلاين — دخلت بالحساب المحلي على الجهاز');
+}
+
+/* ---------- واجهة ---------- */
 function setTab(mode,keepMsg){
   var reg=mode==='reg';
   $('tabReg').classList.toggle('on',reg);
@@ -3421,7 +3519,7 @@ function setTab(mode,keepMsg){
   $('regForm').hidden=!reg;
   $('logForm').hidden=reg;
   $('authTitle').textContent=reg?'إنشاء حساب':'تسجيل الدخول';
-  $('authSub').textContent=reg?'أنشئ حسابك لتفتح مشروعك على هذا الجهاز. كلمة المرور بتتخزن مشفّرة، ومش بتتخزن كما هي.':'ادخل باسم المستخدم أو البريد أو الهاتف وكلمة المرور.';
+  $('authSub').textContent=reg?'حسابك بيتحفظ على السيرفر، فتقدر تدخل بيه من أي جهاز.':'ادخل باسم المستخدم أو البريد أو الهاتف وكلمة المرور.';
   if(!keepMsg)msg('');
 }
 function finish(){auth.hidden=true;msg('');}
@@ -3436,19 +3534,17 @@ function renderMeter(){
   $('pwMeter').setAttribute('data-s',s);
   return r;
 }
-
 $('tabReg').addEventListener('click',function(){setTab('reg');});
 $('tabLog').addEventListener('click',function(){setTab('log');});
 $('rPw').addEventListener('input',renderMeter);
 $('rUser').addEventListener('input',renderMeter);
 
-/* اقتراح أسماء الحسابات الموجودة على الجهاز في خانة الدخول */
 function refreshList(){
-  var d=loadDB(), dl=document.getElementById('accList');
+  var dl=document.getElementById('accList');
   if(!dl){dl=document.createElement('datalist');dl.id='accList';document.body.appendChild(dl);}
   dl.innerHTML='';
-  Object.keys(d.accs).forEach(function(k){
-    var o=document.createElement('option'); o.value=d.accs[k].u; dl.appendChild(o);
+  legacyUsers().forEach(function(n){
+    var o=document.createElement('option'); o.value=n; dl.appendChild(o);
   });
   var li=$('lId'); if(li)li.setAttribute('list','accList');
 }
@@ -3457,26 +3553,31 @@ $('regForm').addEventListener('submit',function(e){
   e.preventDefault();
   var u=$('rUser').value.trim(), c=normContact($('rContact').value);
   var pw=$('rPw').value, pw2=$('rPw2').value;
-  if(accByUser(u)){
-    $('lId').value=u; $('lPw').value='';
-    setTab('log');
-    msg('فيه حساب بالاسم "'+u+'" على الجهاز ده. اكتب كلمة المرور وادخل.');
-    return;
-  }
   if(!validUser(u)){msg('اسم المستخدم لازم يكون من ٣ لـ ٢٠ حرف (حروف أو أرقام أو _).');return;}
   if(!c.v||!validContact(c)){msg('اكتب بريد إلكتروني صحيح أو رقم هاتف صحيح.');return;}
   var r=renderMeter();
   if(!allOk(r)){msg(ruleMsg(r));return;}
   if(pw!==pw2){msg('تأكيد كلمة المرور مش مطابق.');return;}
   var btn=$('regBtn'); busy(btn,true,'إنشاء الحساب');
-  var salt=crypto.getRandomValues(new Uint8Array(16));
-  derive(pw,salt,ITER).then(function(h){
-    addAcc({u:u,ck:c.k,cv:c.v,s:b64(salt),h:h,i:ITER,at:Date.now()});
-    setSession(u);
-    $('regForm').reset(); renderMeter(); refreshList();
+  msg('بنسجّل حسابك على السيرفر…');
+  doRegister(u,c.v,pw).then(function(){
+    $('regForm').reset(); renderMeter();
     finish();
-  }).catch(function(){msg('حصل خطأ وأنت بتنشئ الحساب، جرّب تاني.');})
-    .then(function(){busy(btn,false,'إنشاء الحساب');});
+  }).catch(function(err){
+    if(err.code==='EMAIL_EXISTS'){
+      $('lId').value=u; $('lPw').value='';
+      setTab('log');
+      msg('الاسم "'+u+'" متسجل بالفعل. اكتب كلمة المرور وادخل.');
+    }else if(err.code==='NET'){
+      msg('مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.');
+    }else if(err.code==='WEAK_PASSWORD'){
+      msg('كلمة المرور ضعيفة، جرّب واحدة أطول.');
+    }else if(/TOO_MANY/i.test(err.code||'')){
+      msg('محاولات كتير على السيرفر. استنى شوية وجرّب تاني.');
+    }else{
+      msg('حصل خطأ وأنت بتنشئ الحساب، جرّب تاني.');
+    }
+  }).then(function(){busy(btn,false,'إنشاء الحساب');});
 });
 
 $('logForm').addEventListener('submit',function(e){
@@ -3485,61 +3586,78 @@ $('logForm').addEventListener('submit',function(e){
   if(f.until>Date.now()){msg('محاولات كتير. استنى '+Math.ceil((f.until-Date.now())/1000)+' ثانية وجرّب تاني.');return;}
   var id=$('lId').value.trim(), pw=$('lPw').value;
   if(!id){msg('اكتب اسم المستخدم أو البريد أو الهاتف.');return;}
-  var acc=accById(id);
-  if(!acc){
-    var c=normContact(id);
-    $('rUser').value=validUser(id)?id:'';
-    if(validContact(c))$('rContact').value=id;
-    setTab('reg');
-    msg('مفيش حساب "'+id+'" على الجهاز ده — اعمله دلوقتي بنفس كلمة المرور.');
-    return;
-  }
+  if(!pw){msg('اكتب كلمة المرور.');return;}
   var btn=$('logBtn'); busy(btn,true,'دخول');
-  derive(pw,unb64(acc.s),acc.i).then(function(h){
-    if(h===acc.h){
-      localStorage.removeItem(FAIL);
-      setSession(acc.u);
-      refreshList();
-      finish();
+  msg('بندخل على السيرفر…');
+  doLogin(id,pw).then(function(s){
+    localStorage.removeItem(FAIL);
+    refreshList();
+    finish();
+    if(s.migrated)setTimeout(function(){alert('اتربط حسابك بالسيرفر ✓\nدلوقتي تقدر تدخل بنفس الاسم وكلمة المرور من أي جهاز.');},120);
+  }).catch(function(err){
+    if(err.code==='NET'){
+      var la=legacyAcc(id);
+      if(la){
+        msg('مفيش اتصال بالسيرفر — بندخل بالحساب المحلي…');
+        legacyCheck(la,pw).then(function(ok){
+          if(ok){ refreshList(); enterLocal(la.u); }
+          else { msg('مفيش اتصال بالسيرفر، وكلمة المرور مش مطابقة للحساب المحلي.'); }
+        });
+      }else{
+        msg('مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.');
+      }
+    }else if(err.code==='MISMATCH'){
+      msg('كلمة المرور مش مطابقة للحساب ده على السيرفر.');
+    }else if(/TOO_MANY/i.test(err.code||'')){
+      msg('محاولات كتير على السيرفر. استنى شوية وجرّب تاني.');
     }else{
       var n=(f.n||0)+1;
-      localStorage.setItem(FAIL,JSON.stringify({n:n>=5?0:n,until:n>=5?Date.now()+30000:0}));
-      msg('كلمة المرور مش مطابقة لحساب "'+acc.u+'". جرّب تاني.');
+      localStorage.setItem(FAIL,JSON.stringify({n:n>=8?0:n,until:n>=8?Date.now()+20000:0}));
+      msg('الاسم أو كلمة المرور مش صح.');
     }
-  }).catch(function(){msg('حصل خطأ، جرّب تاني.');})
-    .then(function(){busy(btn,false,'دخول');});
+  }).then(function(){busy(btn,false,'دخول');});
 });
 
-/* account actions inside the existing file menu */
+/* قائمة الملف: الخروج وحذف الحساب */
 var list=document.querySelector('.menu-list');
 if(list){
   var sep=document.createElement('div'); sep.className='sep';
   var lo=document.createElement('button'); lo.type='button'; lo.id='logoutBtn'; lo.textContent='تسجيل الخروج';
   var del=document.createElement('button'); del.type='button'; del.id='delAccBtn'; del.textContent='حذف الحساب من هذا الجهاز';
   list.appendChild(sep); list.appendChild(lo); list.appendChild(del);
-  lo.addEventListener('click',function(){clearSession();location.reload();});
+  lo.addEventListener('click',function(){
+    clearSess(); sessionStorage.removeItem(SESS); sessionStorage.removeItem(ASESS); location.reload();
+  });
   del.addEventListener('click',function(){
-    var u=sessionStorage.getItem(SESS)||(loadDB().owner||'');
-    if(!confirm('هيتحذف حساب "'+u+'" من الجهاز ده. متأكد؟')) return;
-    var d=loadDB();
-    if(u) delete d.accs[String(u).toLowerCase()];
-    if(String(d.owner).toLowerCase()===String(u).toLowerCase()) d.owner=Object.keys(d.accs)[0]||'';
-    saveDB(d);
-    try{localStorage.removeItem(KEY);}catch(e){}
-    localStorage.removeItem(FAIL);
-    clearSession(); location.reload();
+    if(!confirm('هيتشال الحساب من الجهاز ده (على السيرفر بيفضل موجود). متأكد؟')) return;
+    clearSess(); sessionStorage.removeItem(SESS); sessionStorage.removeItem(ASESS);
+    localStorage.removeItem(KEY); localStorage.removeItem(AKEYS); localStorage.removeItem(FAIL);
+    location.reload();
   });
 }
 
-/* gate */
-var d0=loadDB(), n0=Object.keys(d0.accs).length, su=sessionStorage.getItem(SESS);
-if(n0 && su && accByUser(su)){
+/* ---------- البوابة ---------- */
+function enter(s,offline){
+  applySession(s);
   auth.hidden=true;
-  if(isAdminUser(su))sessionStorage.setItem(ASESS,'1');
-}else{
-  clearSession();
+  if(offline)setTimeout(function(){notice('وضع أوفلاين — الحساب من الجهاز');},400);
+}
+(function gate(){
+  var s=loadSess(), su=sessionStorage.getItem(SESS);
+  if(s&&su&&su===s.u){
+    if(s.exp&&s.exp>Date.now()){ enter(s,false); return; }
+    refreshToken(s).then(function(x){ enter(x,false); },function(e){
+      if(e.code==='NET'){ enter(s,true); }
+      else { clearSess(); showAuth(); }
+    });
+    return;
+  }
+  showAuth();
+})();
+function showAuth(){
+  sessionStorage.removeItem(SESS); sessionStorage.removeItem(ASESS); syncAdmTab();
   auth.hidden=false;
-  setTab(n0?'log':'reg');
+  setTab(legacyUsers().length?'log':'reg');
 }
 refreshList();
 syncAdmTab();
