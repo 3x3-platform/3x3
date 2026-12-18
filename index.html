@@ -1202,6 +1202,19 @@ body.scrolled .bar{box-shadow:0 12px 26px -24px rgba(13,17,23,1)}
 .st-admin .mini{border:1px solid var(--o);background:var(--card);color:var(--o);border-radius:10px;padding:8px 12px;font:inherit;font-size:12.5px;cursor:pointer;margin-top:8px}
 .st-admin .mini.danger{border-color:#b3261e;color:#b3261e}
 </style>
+<style id="pkg-style">
+.pk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;margin:6px 0 10px}
+.pk-card{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 6px;border:1.5px solid #e6e6e6;border-radius:14px;background:#fff;cursor:pointer;font:inherit;color:#111}
+.pk-card b{font-size:20px;line-height:1}
+.pk-card span{font-size:11px;color:#666}
+.pk-card i{font-style:normal;font-weight:800;color:#e85c12;font-size:13px}
+.pk-card u{text-decoration:none;font-size:10px;color:#888}
+.pk-card.on{border-color:#e85c12;background:#fff5ef;box-shadow:0 0 0 2px #fde3d3}
+.pk-card.hot{border-color:#e85c12}
+.pk-card:disabled{opacity:.45;cursor:not-allowed}
+.pl-pk{grid-template-columns:repeat(auto-fill,minmax(110px,1fr));margin:14px 0 4px}
+.pl-pk .pk-card{padding:14px 8px;border-radius:16px}
+</style>
 </head>
 <body>
 <div id="auth" hidden>
@@ -3703,7 +3716,16 @@ function toast(t){
   d.textContent=t;d.classList.add('on');
   clearTimeout(toast._t);toast._t=setTimeout(function(){d.classList.remove('on');},3600);
 }
-function costFor(n){return n*CFG.single;}
+function priceOf(n){
+  var p=CFG.prices||{};
+  if(p[n]!=null)return Number(p[n]);
+  return n*CFG.single;
+}
+function costFor(n){return priceOf(n);}
+function maxCount(){
+  var p=CFG.prices||{}, k=Object.keys(p).map(Number).filter(function(x){return x>0;});
+  return k.length?Math.max.apply(null,k):8;
+}
 function subsAll(){return (window.DB||[]).map(function(s){return {id:s.id,name:s.name};});}
 function nameOf(id){var a=subsAll().filter(function(x){return x.id===id;})[0];return a?a.name:id;}
 function owned(sid){return !!(ACCT.ents&&ACCT.ents[sid]);}
@@ -3728,6 +3750,8 @@ function purchase(ids,total,label){
     a=a||{v:0,bal:0,ents:{}};
     var bal=Number(a.bal||0);
     if(bal<total)throw {code:'BAL',bal:bal,total:total};
+    var fresh=ids.filter(function(id){return !(a.ents&&a.ents[id]);});
+    if(fresh.length!==ids.length)throw {code:'OWNED'};
     var next={v:(Number(a.v)||0)+1,bal:bal-total,ents:Object.assign({},a.ents||{})};
     var now=Date.now();
     ids.forEach(function(id){next.ents[id]=now;});
@@ -3765,7 +3789,7 @@ function showGate(sid,msg){
   var g=$('gate')||gateHtml(sid);
   var bal=Number(ACCT.bal||0), p=CFG.single;
   $('gateP').textContent='سعر البحث: '+money(p)+' · رصيدك: '+money(bal);
-  $('gateB').textContent=msg||('محتاج '+money(Math.max(0,p-bal))+' كمان عشان تفتح البحث.');
+  $('gateB').textContent=msg||('سعر المادة '+money(p)+' · رصيدك '+money(bal)+'. محتاج '+money(Math.max(0,p-bal))+' كمان، أو اختار باقة من المتجر.');
   g.hidden=false;
 }
 
@@ -3918,48 +3942,66 @@ function renderWal(){
     box.appendChild(list);
   });
 }
+var PKG={n:null,sel:{}};
+function startPackage(n){ PKG.n=n; PKG.sel={}; openWallet('store'); }
 function renderStore(){
   var box=$('wt-store'); box.textContent='';
+  var bal=Number(ACCT.bal||0);
   var card=mk('div','wal-bal');
   card.appendChild(mk('div','l','رصيدك'));
-  card.appendChild(mk('div','v',money(ACCT.bal)));
+  card.appendChild(mk('div','v',money(bal)));
   box.appendChild(card);
-  box.appendChild(mk('div','wal-box','المادة الواحدة بـ '+money(CFG.single)+'.'));
-  box.appendChild(mk('div','wal-h','اختار المواد اللي عايزها'));
-  var picked={};
-  var list=mk('div','');
-  var sum=mk('div','st-sum','');
-  function recalc(){
-    var n=Object.keys(picked).filter(function(k){return picked[k];}).length;
-    sum.textContent='المختار: '+n+' مادة = '+money(costFor(n));
+  box.appendChild(mk('div','wal-h','1) اختار عدد المواد'));
+  var grid=mk('div','pk-grid');
+  var leftAll=subsAll().filter(function(s){return !owned(s.id);}).length;
+  for(var n=1;n<=maxCount();n++){
+    (function(n){
+      var b=mk('button','pk-card'+(PKG.n===n?' on':''));
+      b.type='button';
+      b.innerHTML='<b>'+n+'</b><span>'+(n===1?'مادة':'مواد')+'</span><i>'+money(priceOf(n))+'</i>'+
+        '<u>'+(leftAll<n?'فاضل '+leftAll+' بس':'')+'</u>';
+      b.disabled=leftAll<n;
+      b.addEventListener('click',function(){PKG.n=n;PKG.sel={};renderStore();});
+      grid.appendChild(b);
+    })(n);
   }
+  box.appendChild(grid);
+  if(!PKG.n){box.appendChild(mk('p','wal-msg','اختار عدد المواد الأول عشان تختارهم.'));return;}
+  var n=PKG.n, selCount=Object.keys(PKG.sel).filter(function(k){return PKG.sel[k];}).length;
+  box.appendChild(mk('div','wal-h','2) اختار '+n+' '+(n===1?'مادة':'مواد')+' — '+selCount+'/'+n));
+  var list=mk('div','');
   subsAll().forEach(function(s){
     var isOwned=owned(s.id);
     var r=mk('label','st-row'+(isOwned?' st-off':''));
-    var cb=document.createElement('input'); cb.type='checkbox'; cb.disabled=isOwned;
-    cb.addEventListener('change',function(){picked[s.id]=cb.checked;recalc();});
+    var cb=document.createElement('input'); cb.type='checkbox';
+    cb.checked=!!PKG.sel[s.id]; cb.disabled=isOwned||(selCount>=n&&!PKG.sel[s.id]);
+    cb.addEventListener('change',function(){PKG.sel[s.id]=cb.checked;renderStore();});
     r.appendChild(cb); r.appendChild(mk('span','nm',s.name));
     r.appendChild(mk('span','pr',isOwned?'مفتوحة ✓':money(CFG.single)));
     list.appendChild(r);
   });
-  box.appendChild(list); box.appendChild(sum); recalc();
-  var buy=mk('button','wal-go','اشتري المختار'); buy.type='button';
+  box.appendChild(list);
+  var total=priceOf(n);
+  box.appendChild(mk('div','st-sum','الإجمالي: '+money(total)+' · بعد الدفع يفضل '+money(Math.max(0,bal-total))));
+  var buy=mk('button','wal-go','ادفع وافتح '+(n===1?'المادة':'المواد'));
+  buy.type='button';
+  buy.disabled=(selCount!==n)||bal<total;
   buy.addEventListener('click',function(){
-    var ids=Object.keys(picked).filter(function(k){return picked[k];});
-    if(!ids.length){toast('اختار مادة واحدة على الأقل.');return;}
-    var total=costFor(ids.length);
-    if(Number(ACCT.bal||0)<total){showGate(ids[0]);return;}
+    var ids=Object.keys(PKG.sel).filter(function(k){return PKG.sel[k];});
+    if(ids.length!==n){toast('اختار '+n+' بالظبط.');return;}
     buy.disabled=true;
-    purchase(ids,total,'شراء '+ids.length+' مادة').then(function(){
-      toast('تم الشراء ✓ الرصيد بقى '+money(ACCT.bal));
-      showTab('store');
+    purchase(ids,total,'باقة '+n).then(function(){
+      toast('تم ✓ الرصيد بقى '+money(ACCT.bal));
+      PKG.n=null; PKG.sel={}; showTab('store');
     }).catch(function(e){
       buy.disabled=false;
       if(e&&e.code==='BAL')showGate(ids[0]);
-      else toast('الشراء متمشّ، جرّب تاني.');
+      else if(e&&e.code==='OWNED'){toast('في مادة منهم مفتوحة عندك بالفعل.');showTab('store');}
+      else toast('الدفع متمشّ، جرّب تاني.');
     });
   });
   box.appendChild(buy);
+  if(bal<total)box.appendChild(mk('p','wal-msg','رصيدك مش كافي — اشحن الأول.'));
 }
 function renderAdm(){
   var box=$('wt-adm'); box.textContent='';
@@ -4004,21 +4046,37 @@ function renderAdm(){
     if(!found)wrap.appendChild(mk('p','wal-msg','مفيش طلبات معلقة.'));
     box.appendChild(wrap);
   });
-  box.appendChild(mk('div','wal-h','الأسعار والباقات'));
+  box.appendChild(mk('div','wal-h','الأسعار'));
   var g=mk('div','grid2');
-  [['single','سعر المادة'],['bundleSize','عدد مواد الباقة'],['bundlePrice','سعر الباقة']].forEach(function(f){
-    var d=mk('div','');
-    d.appendChild(mk('label','',f[1]));
-    var i=document.createElement('input'); i.type='number'; i.min='1'; i.id='cfg_'+f[0]; i.value=CFG[f[0]];
-    d.appendChild(i); g.appendChild(d);
-  });
+  var single=mk('div','');
+  single.appendChild(mk('label','','سعر المادة'));
+  var si=document.createElement('input'); si.type='number'; si.min='1'; si.id='cfg_single'; si.value=CFG.single;
+  single.appendChild(si); g.appendChild(single);
   box.appendChild(g);
+  box.appendChild(mk('div','wal-h','سعر كل عدد مواد'));
+  var pg=mk('div','grid2');
+  for(var n=1;n<=maxCount();n++){
+    (function(n){
+      var d=mk('div','');
+      d.appendChild(mk('label','',n+' '+(n===1?'مادة':'مواد')));
+      var i=document.createElement('input'); i.type='number'; i.min='0'; i.id='pcfg_'+n; i.value=priceOf(n);
+      d.appendChild(i); pg.appendChild(d);
+    })(n);
+  }
+  box.appendChild(pg);
   var sv=mk('button','mini','حفظ الأسعار'); sv.type='button';
   sv.addEventListener('click',function(){
-    var s=Number($('cfg_single').value), n=Math.floor(Number($('cfg_bundleSize').value)), b=Number($('cfg_bundlePrice').value);
-    if(!(s>0&&n>0&&b>0)){toast('الأسعار لازم أرقام أكبر من صفر.');return;}
-    dbPut('/config/store',{single:s,bundleSize:n,bundlePrice:b,packages:CFG.packages||[]}).then(function(ok){
-      if(ok){CFG=Object.assign(CFG,{single:s,bundleSize:n,bundlePrice:b});toast('اتحفظت الأسعار على السيرفر ✓');}
+    var s=Number($('cfg_single').value);
+    if(!(s>0)){toast('سعر المادة لازم أكبر من صفر.');return;}
+    var prices={}, okAll=true;
+    for(var n=1;n<=maxCount();n++){
+      var v=Number($('pcfg_'+n).value);
+      if(!(v>0)){okAll=false;break;}
+      prices[n]=v;
+    }
+    if(!okAll){toast('كل الأسعار لازم أكبر من صفر.');return;}
+    dbPut('/config/store',{single:s,prices:prices,packages:[]}).then(function(ok){
+      if(ok){CFG.single=s;CFG.prices=prices;toast('اتحفظت الأسعار على السيرفر ✓');}
       else toast('مش قادر أحفظ.');
     });
   });
@@ -4046,45 +4104,44 @@ function card(o){
 function renderPlans(){
   var sec=$('plans'); if(!sec)return;
   refresh().then(function(){
-    var sp=CFG.single, bs=CFG.bundleSize, bp=CFG.bundlePrice;
+    var sp=CFG.single, mc=maxCount();
     var h='<div class="pl-wrap">';
     h+='<div class="pl-head"><h1>الباقات والعروض</h1>'+
-       '<p>اختار اللي يناسبك. البحث بيتفتح من رصيد المحفظة، ومش هيفتح غير لما الرصيد يغطي سعره.</p>'+
+       '<p>اختار عدد المواد اللي عايزها، وبعدين اختار المواد نفسها. السعر بيتحسب على العدد.</p>'+
        (sess()?'<div class="pl-bal">رصيدك الحالي: <b>'+money(ACCT.bal)+'</b></div>'
               :'<div class="pl-bal empty">سجّل الدخول عشان تشوف رصيدك وتشتري.</div>')+
        '</div>';
-    h+='<div class="pl-grid">';
-    h+=card({name:'المادة الواحدة',price:money(sp),desc:'بحث كامل في مادة واحدة، وكل مشاريعها المتاحة.',
-      feat:['فتح كل مشاريع المادة','حفظ في أبحاثي','تصدير PDF وتنزيل المنتج النهائي'],
-      cta:'اختار مادة وابدأ',act:'pick',ghost:true});
-    h+=card({name:'أكتر من مادة',price:money(sp*2)+' +',hot:true,tag:'بتوفر وقت',
-      desc:'اختار كذا مادة مع بعض من المتجر، والسعر بيتحسب لكل مادة.',
-      feat:['كل ميزات المادة الواحدة','تنفع على أي عدد مواد','الرصيد بيتخصم مرة واحدة'],
-      cta:'اختار موادك',act:'store'});
+    h+='<div class="pk-grid pl-pk">';
+    for(var n=1;n<=Math.min(mc,8);n++){
+      var sv=n>1?Math.round((1-priceOf(n)/(n*sp))*100):0;
+      h+='<button type="button" class="pk-card'+(n===4?' hot':'')+'" data-pk="'+n+'">'+
+         '<b>'+n+'</b><span>'+(n===1?'مادة':'مواد')+'</span><i>'+money(priceOf(n))+'</i>'+
+         '<u>'+(sv>0?'وفّر '+sv+'%':'السعر الأساسي')+'</u></button>';
+    }
     h+='</div>';
     h+='<div class="pl-h">أسعار المواد</div>';
     h+='<table class="pl-table"><thead><tr><th>عدد المواد</th><th>الإجمالي</th><th>المتوسط للمادة</th></tr></thead><tbody>';
-    for(var n=1;n<=8;n++){
-      var tot=costFor(n);
-      h+='<tr><td>'+n+'</td><td class="p">'+money(tot)+'</td><td>'+money(tot/n)+'</td></tr>';
+    for(var k=1;k<=mc;k++){
+      h+='<tr><td>'+k+'</td><td class="p">'+money(priceOf(k))+'</td><td>'+money(priceOf(k)/k)+'</td></tr>';
     }
     h+='</tbody></table>';
     h+='<div class="pl-pay"><div><b>الشحن:</b> فودافون كاش على <span class="num">'+PHONE+'</span></div>'+
        '<div>من '+MIN+' لـ '+MAX+' جنيه في الطلب الواحد، وبعد التحويل ابعت المبلغ ورقم العملية من المحفظة.</div>'+
-       '<div>الأسعار بالجنيه المصري، والرصيد محفوظ على حسابك على السيرفر.</div>'+
+       '<div>الأسعار بالجنيه المصري، والرصيد محسوب على حسابك على السيرفر.</div>'+
        '<div class="pl-actions">'+
          '<button type="button" class="pl-btn pri" data-pl-act="wal">اشحن المحفظة</button>'+
          '<button type="button" class="pl-btn" data-pl-act="store">المتجر والمشتريات</button>'+
        '</div></div>';
-    h+='<div class="pl-note">البحث بيتخصم من رصيدك أول مرة تفتحه، وبعد كده بيفضل مفتوح على حسابك من أي جهاز.</div>';
+    h+='<div class="pl-note">المواد بتتخصم من رصيدك وقت الفتح، وبتفضل مفتوحة على حسابك من أي جهاز.</div>';
     h+='</div>';
     sec.innerHTML=h;
+    [].forEach.call(sec.querySelectorAll('[data-pk]'),function(b){
+      b.addEventListener('click',function(){startPackage(Number(b.getAttribute('data-pk')));});
+    });
     [].forEach.call(sec.querySelectorAll('[data-pl-act]'),function(b){
       b.addEventListener('click',function(){
         var a=b.getAttribute('data-pl-act');
-        if(a==='pick'&&typeof window.show==='function')window.show('pick');
-        else if(a==='wal')openWallet('wal');
-        else if(a==='store')openWallet('store');
+        if(a==='wal')openWallet('wal'); else if(a==='store')openWallet('store');
       });
     });
   });
