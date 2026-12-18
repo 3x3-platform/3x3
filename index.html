@@ -3803,8 +3803,18 @@ function openProject(sid,n){
     window.renderEditor();
     window.show('edit');
   }).catch(function(err){
-    if(err&&err.code==='DENIED')showGate(sid);
-    else toast('مش قادر أحمّل البحث — جرّب تاني.');
+    if(err&&err.code==='DENIED'){
+      if(!owned(sid)&&Number(ACCT.bal||0)>=CFG.single){
+        toast('بيتخصم '+money(CFG.single)+' من رصيدك…');
+        return purchase([sid],CFG.single,'فتح مادة').then(function(){
+          toast('تم ✓ الرصيد بقى '+money(ACCT.bal));
+          return openProject(sid,n);
+        }).catch(function(e2){
+          showGate(sid,e2&&e2.code==='BAL'?null:'الدفع متمشّ، جرّب تاني.');
+        });
+      }
+      showGate(sid);
+    } else toast('مش قادر أحمّل البحث — جرّب تاني.');
   });
 }
 
