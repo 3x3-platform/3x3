@@ -1587,13 +1587,14 @@ function pickOrder(tid){
 function subjRowHTML(s,tid){
   var full=s.kind==="full", ar=isAr();
   var total=(s.projects||[]).length;
-  var ready=(s.projects||[]).filter(function(p){return ((p.vers||[]).length)>0;}).length;
+  var ready=(window.__SUBREADY&&window.__SUBREADY[s.id]!=null)?window.__SUBREADY[s.id]:(s.projects||[]).filter(function(p){return ((p.vers||[]).length)>0;}).length;
   return '<button class="subrow'+(S.subj&&S.subj.id===s.id?" on":"")+'" data-s="'+s.id+'" data-t="'+tid+'"><span class="no">'+total+'</span><span class="tx"><b>'+esc(s.name)+'</b>'+
     (s.name_en&&s.lang==="en"&&s.name_en!==s.name?' <i>'+esc(s.name_en)+'</i>':'')+
     (ready?'':'<i><span class="tag soon">'+(ar?"لسه بنجهزه":"In progress")+'</span></i>')+'</span></button>';
 }
 function renderPick(){
   var ar=isAr(),pg=S.pick||"core",h="";
+  window.__rerenderPick=function(){ try{ if(S.view==="pick") renderPick(); }catch(e){} };
   h+='<div class="picktabs">'+
      '<button class="ptab'+(pg==="core"?" on":"")+'" data-pick="core">'+(ar?"المواد الأساسية":"Core subjects")+'</button>'+
      '<button class="ptab'+(pg==="spec"?" on":"")+'" data-pick="spec">'+(ar?"المواد التخصصية":"Specialised subjects")+'</button></div>';
@@ -1620,7 +1621,7 @@ function renderPick(){
     step++;
     h+='<div class="step" id="projStep"><h2>'+(ar?"اختار مشروعك":"Choose the project")+'</h2><div class="subs">';
     S.subj.projects.forEach(function(p){
-      var _hv=!!((p.vers||[]).length);
+      var _hv=((window.__HV&&window.__HV[S.subj.id]&&window.__HV[S.subj.id][p.n])?true:false)||!!((p.vers||[]).length);
       h+='<button class="subrow" data-p="'+p.n+'"><span class="no">'+p.n+'</span><span class="tx">'+esc(p.title)+
          (_hv?'':' <span class="tag soon">'+(ar?"لسه بنجهزه":"In progress")+'</span>')+
          (p.q?'<i>'+esc(p.q)+'</i>':'')+'</span></button>';
@@ -2873,7 +2874,10 @@ function reveal(){}
 function counts(){
   var subs=(W.DB||[]).length, projs=0, ready=0;
   (W.DB||[]).forEach(function(s){
-    (s.projects||[]).forEach(function(p){ projs++; if((p.vers||[]).length) ready++; });
+    (s.projects||[]).forEach(function(p){
+      projs++;
+      if((window.__HV&&window.__HV[s.id]&&window.__HV[s.id][p.n])||(p.vers||[]).length) ready++;
+    });
   });
   return {subs:subs,projs:projs,ready:ready};
 }
@@ -3758,7 +3762,6 @@ function refresh(){
     if(!ACCT.ents)ACCT.ents={};
     if(!ACCT.v)ACCT.v=0;
     if(r[1]&&r[1].single){CFG=Object.assign({packages:[]},r[1]);}
-    if(ACCT.adminFlag!==undefined)ADMIN=!!ACCT.adminFlag;
     return true;
   });
 }
@@ -3777,7 +3780,6 @@ function purchase(ids,total,label){
     return dbPut('/acct/'+UID,next).then(function(ok){
       if(!ok)throw {code:'RACE'};
       ACCT=next;
-      dbPut('/topups/'+UID+'/x_'+now,{amount:0,ref:'buy',at:now,status:'done',label:label,items:ids,total:total});
       return next;
     });
   });
@@ -4030,6 +4032,8 @@ function renderAdm(){
   var box=$('wt-adm'); box.textContent='';
   if(!ADMIN){box.appendChild(mk('p','wal-msg','الإدارة بتظهر لحساب المسؤول بس.'));return;}
   box.appendChild(mk('div','wal-h','طلبات الشحن'));
+  var pendBox=mk('div','');
+  box.appendChild(pendBox);
   dbGet('/topups').then(function(t){
     var wrap=mk('div','');
     var found=0;
@@ -4040,7 +4044,12 @@ function renderAdm(){
         found++;
         var li=mk('div','wal-item');
         var row=mk('div','row');
-        row.appendChild(mk('strong','',uid.slice(0,6)+'…'));
+        var nameEl=mk('strong','',uid.slice(0,6)+'…');
+        row.appendChild(nameEl);
+        dbGet('/users/'+uid).then(function(u){
+          if(u&&u.username)nameEl.textContent=u.username;
+          else if(u&&u.contact)nameEl.textContent=String(u.contact);
+        });
         row.appendChild(mk('span','',money(it.amount)));
         li.appendChild(row);
         li.appendChild(mk('small','','رقم العملية: '+it.ref));
@@ -4067,7 +4076,7 @@ function renderAdm(){
       });
     });
     if(!found)wrap.appendChild(mk('p','wal-msg','مفيش طلبات معلقة.'));
-    box.appendChild(wrap);
+    pendBox.appendChild(wrap);
   });
   box.appendChild(mk('div','wal-h','الأسعار'));
   var g=mk('div','grid2');
@@ -4252,352 +4261,32 @@ refresh().then(function(ok){
 window.__3x3={refresh:refresh,purchase:purchase,loadContent:loadContent,openWallet:openWallet,state:function(){return {ACCT:ACCT,CFG:CFG,ADMIN:ADMIN,UID:UID};}};
 })();
 </script>
-<script id="cloud-sync">
-/* ============================================================
-   المزامنة السحابية + نسخة احتياطية كاملة
-   تعمل مع Firebase Realtime Database عن طريق REST مباشرة،
-   من غير أي مكتبة خارجية ومن غير أي تغيير في كود التطبيق.
-   localStorage يفضل الأساس (شغال أوفلاين زي ما هو)،
-   والمزامنة بتشتغل بس لما تفعّلها من الزر ☁
-   ============================================================ */
+<script id="ready-meta">
+/* حالة الجهوزية بتيجي من /content/meta (مقروءة للكل) بدل نسخة الجهاز،
+   عشان قايمة المواد ما تقولش "لسه بنجهزه" على كل حاجة. */
 (function(){
 'use strict';
-var W=window, D=document;
-var CFG='bac.cloud.cfg.v1', META='bac.cloud.meta.v1', PREFIX='bac.';
-var SKIP={'bac.cloud.cfg.v1':1,'bac.cloud.meta.v1':1,'bac.cloud.guard':1};
-var rawSet=localStorage.setItem.bind(localStorage);
-var rawRemove=localStorage.removeItem.bind(localStorage);
-var rawGet=localStorage.getItem.bind(localStorage);
-var enc=W.TextEncoder?new TextEncoder():null;
-var cryptoOK=!!(W.crypto&&W.crypto.subtle&&W.crypto.subtle.digest&&enc);
-var pushTimer=0, busy=false, busyAt=0, lastOk=0, lastErr='';
-
-/* ---------- helpers ---------- */
-function b64(u8){var s='',i;for(i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return btoa(s);}
-function unb64(s){var r=atob(s),a=new Uint8Array(r.length),i;for(i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a;}
-function hex(u8){var s='',i,v;for(i=0;i<u8.length;i++){v=u8[i].toString(16);s+=v.length<2?'0'+v:v;}return s;}
-function h32(s){var h=5381,i;s=String(s);for(i=0;i<s.length;i++){h=((h*33)^s.charCodeAt(i))>>>0;}return h+':'+s.length;}
-function encKey(k){var b=btoa(unescape(encodeURIComponent(k)));return 'k_'+b.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
-function decKey(s){if(typeof s!=='string'||s.indexOf('k_')!==0)return null;var b=s.slice(2).replace(/-/g,'+').replace(/_/g,'/');while(b.length%4)b+='=';try{return decodeURIComponent(escape(atob(b)));}catch(e){return null;}}
-function isKey(k){return typeof k==='string'&&k.indexOf(PREFIX)===0&&!SKIP[k];}
-function allKeys(){var a=[],i,k;for(i=0;i<localStorage.length;i++){k=localStorage.key(i);if(isKey(k))a.push(k);}return a;}
-function getCfg(){try{var o=JSON.parse(rawGet(CFG)||'null');if(o&&o.url&&o.pass&&o.id)return o;}catch(e){}return null;}
-function putCfg(o){rawSet(CFG,JSON.stringify(o));}
-function getMeta(){try{var o=JSON.parse(rawGet(META)||'{}');if(o&&typeof o==='object'&&!Array.isArray(o))return o;}catch(e){}return {};}
-function putMeta(m){rawSet(META,JSON.stringify(m));}
-function base(c){return String(c.url||'').replace(/\/+$/,'').replace(/\.json$/i,'');}
-function docUrl(c){return base(c)+'/sync/'+c.id+'/keys.json';}
-function fetchT(u,opt){
-  opt=opt||{};
-  var ctl=W.AbortController?new AbortController():null;
-  if(ctl)opt.signal=ctl.signal;
-  var done=false;
-  var t=setTimeout(function(){ done=true; if(ctl)ctl.abort(); },15000);
-  return fetch(u,opt).then(function(r){ clearTimeout(t); return r; },function(e){ clearTimeout(t); if(done)e=new Error('timeout'); throw e; });
-}
-
-/* ---------- crypto ---------- */
-var kc={pass:'',key:null};
-function keyFor(pass){
-  if(!cryptoOK)return Promise.reject(new Error('nocrypto'));
-  if(kc.pass===pass&&kc.key)return Promise.resolve(kc.key);
-  return W.crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']).then(function(b){
-    return W.crypto.subtle.deriveKey({name:'PBKDF2',salt:enc.encode('bac-cloud-sync-v1'),iterations:120000,hash:'SHA-256'},b,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-  }).then(function(k){kc.pass=pass;kc.key=k;return k;});
-}
-function vaultId(pass){
-  return W.crypto.subtle.digest('SHA-256',enc.encode('bac-cloud-path:'+pass)).then(function(d){return hex(new Uint8Array(d)).slice(0,32);});
-}
-function encVal(k,txt){
-  var iv=W.crypto.getRandomValues(new Uint8Array(12));
-  return W.crypto.subtle.encrypt({name:'AES-GCM',iv:iv},k,enc.encode(txt)).then(function(buf){
-    return b64(iv)+'.'+b64(new Uint8Array(buf));
+var URL='https://x3-platform-abc19-default-rtdb.firebaseio.com/content/meta.json';
+window.__HV={}; window.__SUBREADY={}; window.__META_OK=false;
+function apply(list){
+  (list||[]).forEach(function(s){
+    if(!s||!s.id)return;
+    var m={},c=0;
+    (s.projects||[]).forEach(function(p){ if(p&&p.hv){m[p.n]=1;c++;} });
+    window.__HV[s.id]=m; window.__SUBREADY[s.id]=c;
   });
+  window.__META_OK=true;
+  try{
+    if(window.__rerenderPick) window.__rerenderPick();
+  }catch(e){}
 }
-function decVal(k,packed){
-  var p=String(packed||'').split('.');
-  if(p.length!==2)return Promise.reject(new Error('bad'));
-  return W.crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(p[0])},k,unb64(p[1])).then(function(buf){
-    return new TextDecoder().decode(buf);
-  });
+function load(){
+  fetch(URL,{cache:'no-store'}).then(function(r){ return r.ok?r.json():null; })
+    .then(function(list){ if(list&&list.length) apply(list); })
+    .catch(function(){});
 }
-
-/* ---------- dirty tracking ---------- */
-function markDirty(k){
-  var m=getMeta(), e=m[k]||{};
-  m[k]={t:Date.now(), p:e.p||0, h:e.h||0};
-  putMeta(m);
-  schedule();
-}
-function schedule(){
-  if(!getCfg())return;
-  clearTimeout(pushTimer);
-  pushTimer=setTimeout(function(){push(false);},2500);
-}
-
-/* ---------- push / pull ---------- */
-function push(force){
-  var c=getCfg();
-  if(busy&&Date.now()-busyAt>40000)busy=false;
-  if(!c||busy)return Promise.resolve(false);
-  if(!cryptoOK)return Promise.resolve(fail('nocrypto'));
-  var m=getMeta(), out={}, sent={}, dirty=false;
-  Object.keys(m).forEach(function(k){
-    var e=m[k]||{}, t=e.t||0, p=e.p||0;
-    if(!t)return;
-    var v=rawGet(k);
-    if(v==null){ if(force||t>p){ out[encKey(k)]={t:t}; sent[k]=t; dirty=true; } return; }
-    if(!force && t<=p && h32(v)===(e.h||0))return;
-    out[encKey(k)]={t:t, v:v}; sent[k]=t; dirty=true;
-  });
-  if(!dirty){ setState(c?'ok':'off'); return Promise.resolve(true); }
-  busy=true; busyAt=Date.now(); setState('sync');
-  return keyFor(c.pass).then(function(k){
-    var names=Object.keys(out), i=0;
-    function step(){
-      if(i>=names.length)return out;
-      var n=names[i++], o=out[n];
-      if(o.v==null)return step();
-      return encVal(k,o.v).then(function(cipher){ o.v=cipher; return step(); });
-    }
-    return step();
-  }).then(function(payload){
-    return fetchT(docUrl(c),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store'});
-  }).then(function(r){
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    var m2=getMeta();
-    Object.keys(sent).forEach(function(k){
-      var e=m2[k]||{}; e.p=Math.max(e.p||0,sent[k]);
-      var v=rawGet(k); if(v!=null)e.h=h32(v);
-      m2[k]=e;
-    });
-    putMeta(m2);
-    busy=false; lastOk=Date.now(); lastErr=''; setState('ok');
-    return true;
-  }).catch(function(e){ busy=false; return fail(e); });
-}
-
-function pull(initial){
-  var c=getCfg();
-  if(busy&&Date.now()-busyAt>40000)busy=false;
-  if(!c||busy)return Promise.resolve(false);
-  if(!cryptoOK)return Promise.resolve(fail('nocrypto'));
-  busy=true; busyAt=Date.now(); setState('sync');
-  return fetchT(docUrl(c),{cache:'no-store'}).then(function(r){
-    if(r.status===404)return null;
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    return r.json();
-  }).then(function(doc){
-    if(!doc||typeof doc!=='object')return 0;
-    var m=getMeta(), names=Object.keys(doc), changed=0;
-    return names.reduce(function(prev,n){
-      return prev.then(function(){
-        var k=decKey(n); if(!k)return;
-        var e=doc[n]||{}, rt=e.t||0, lt=(m[k]&&m[k].t)||0;
-        if(rt<=lt)return;
-        if(e.v==null){ rawRemove(k); m[k]={t:rt,p:rt,h:0}; changed++; return; }
-        return keyFor(c.pass).then(function(kk){return decVal(kk,e.v);}).then(function(txt){
-          rawSet(k,txt); m[k]={t:rt,p:rt,h:h32(txt)}; changed++;
-        }).catch(function(){ /* كلمة سر مختلفة: نسيب القيمة المحلية */ });
-      });
-    },Promise.resolve()).then(function(){ putMeta(m); return changed; });
-  }).then(function(changed){
-    busy=false; lastOk=Date.now(); lastErr='';
-    if(changed){
-      setState('ok');
-      if(initial){ try{sessionStorage.setItem('bac.cloud.guard','1');}catch(e){} location.reload(); return true; }
-      toast('فيه تحديث من جهاز تاني — اضغط هنا عشان تحدّث');
-      return true;
-    }
-    setState('ok');
-    return push(false);
-  }).catch(function(e){ busy=false; return fail(e); });
-}
-
-/* ---------- state / UI ---------- */
-var badge=null;
-function setState(s){
-  if(!badge)return;
-  badge.setAttribute('data-s',s);
-  badge.textContent = s==='off'?'☁':(s==='sync'?'⏳':(s==='err'?'⚠':'☁'));
-  badge.title = s==='off'?'المزامنة مقفولة':(s==='sync'?'بيزامن...':(s==='err'?(lastErr||'مشكلة'):'متزامن'));
-}
-function fail(e){
-  lastErr = e&&e.message==='nocrypto' ? 'المزامنة محتاجة تفتح الموقع من الرابط (https) مش من ملف'
-        : e&&String(e.message||'').indexOf('HTTP 401')===0 ? 'مش مسموح — راجع قواعد قاعدة البيانات'
-        : e&&String(e.message||'').indexOf('HTTP')===0 ? ('الخادم رفض: '+e.message)
-        : 'مفيش اتصال';
-  setState('err');
-  return false;
-}
-function toast(t){
-  var el=D.createElement('div');
-  el.style.cssText='position:fixed;left:12px;right:12px;bottom:140px;z-index:100002;background:#15171b;color:#fff;padding:12px 14px;border-radius:12px;font-size:13px;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.3)';
-  el.textContent=t;
-  el.onclick=function(){ location.reload(); };
-  D.body.appendChild(el);
-  setTimeout(function(){ if(el.parentNode)el.parentNode.removeChild(el); },9000);
-}
-
-function css(){
-  var s=D.createElement('style');
-  s.textContent=
-  '#cs-badge{position:fixed;left:10px;bottom:88px;z-index:100000;width:44px;height:44px;border-radius:50%;'+
-  'border:1px solid rgba(0,0,0,.14);background:#fff;font-size:19px;box-shadow:0 6px 18px rgba(0,0,0,.18);'+
-  'display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;line-height:1}'+
-  '#cs-badge[data-s="ok"]{background:#e8f7ee;border-color:#b7e3c6}'+
-  '#cs-badge[data-s="sync"]{background:#fff4e6;border-color:#f3d9b5}'+
-  '#cs-badge[data-s="err"]{background:#fdeaea;border-color:#f3b9b9}'+
-  '#cs-wrap{position:fixed;inset:0;z-index:100001;background:rgba(15,17,20,.5);display:flex;align-items:flex-end;justify-content:center}'+
-  '#cs-sheet{background:#fff;color:#15171b;width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:14px 16px 22px;'+
-  'font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;max-height:92vh;overflow:auto;direction:rtl;text-align:right}'+
-  '#cs-sheet h3{margin:0 0 4px;font-size:16px}'+
-  '#cs-sheet p.n{font-size:12px;color:#6c7480;margin:4px 0 12px;line-height:1.6}'+
-  '#cs-sheet label{display:block;font-size:12.5px;color:#2b2f36;margin:10px 0 4px;font-weight:700}'+
-  '#cs-sheet input{width:100%;box-sizing:border-box;padding:11px 12px;border:1px solid #e5e7ec;border-radius:10px;font-size:14px;background:#fbfbfc}'+
-  '#cs-sheet button{width:100%;box-sizing:border-box;margin-top:8px;padding:12px;border-radius:11px;border:1px solid #e5e7ec;'+
-  'background:#f7f8fa;font-size:14px;font-weight:700;color:#2b2f36;cursor:pointer}'+
-  '#cs-sheet button.p{background:#e85c12;border-color:#e85c12;color:#fff}'+
-  '#cs-sheet button.d{background:#fff;color:#a02020;border-color:#f0cccc}'+
-  '#cs-sheet .row2{display:flex;gap:8px}#cs-sheet .row2 button{margin-top:8px}'+
-  '#cs-sheet hr{border:0;border-top:1px solid #eef0f3;margin:16px 0 6px}'+
-  '#cs-msg{font-size:12.5px;color:#a02020;min-height:16px;margin-top:10px;line-height:1.6}'+
-  '#cs-msg.ok{color:#1d6b52}'+
-  '#cs-hd{display:flex;align-items:center;justify-content:space-between;gap:8px}'+
-  '#cs-hd button{width:auto;margin:0;padding:6px 10px;font-size:12px}'+
-  '@media print{#cs-badge,#cs-wrap{display:none!important}}';
-  D.head.appendChild(s);
-}
-
-function el(id){return D.getElementById(id);}
-function msg(t,ok){ var m=el('cs-msg'); if(!m)return; m.textContent=t||''; m.className=ok?'ok':''; }
-
-function openPanel(){
-  var c=getCfg();
-  var wrap=D.createElement('div'); wrap.id='cs-wrap';
-  wrap.innerHTML=
-   '<div id="cs-sheet">'+
-     '<div id="cs-hd"><h3>المزامنة السحابية</h3><button type="button" id="cs-x">إغلاق</button></div>'+
-     '<p class="n">المزامنة بتخلي أبحاثك محفوظة أونلاين وتفتحها من أي جهاز. بياناتك بتتشفّر بكلمة السر قبل ما تطلع، '+
-     'فلو حد لقي رابط قاعدة البيانات مش هيقرا حاجة. من غير كلمة السر دي مفيش استرجاع — احفظها.</p>'+
-     '<label for="cs-url">رابط قاعدة البيانات (Firebase)</label>'+
-     '<input id="cs-url" dir="ltr" autocomplete="off" spellcheck="false" placeholder="https://xxxx-default-rtdb.firebaseio.com">'+
-     '<label for="cs-pass">كلمة سر الخزنة (٤ كلمات على الأقل)</label>'+
-     '<input id="cs-pass" type="password" dir="ltr" autocomplete="off" placeholder="مثال: قمر-بحر-ليمون-كتاب">'+
-     '<div id="cs-msg"></div>'+
-     '<button type="button" class="p" id="cs-go">حفظ وتشغيل المزامنة</button>'+
-     '<div class="row2"><button type="button" id="cs-now">مزامنة الآن</button>'+
-     '<button type="button" id="cs-off">إيقاف</button></div>'+
-     '<hr>'+
-     '<button type="button" id="cs-exp">نسخة كاملة من كل بياناتي (ملف)</button>'+
-     '<button type="button" id="cs-imp">استعادة نسخة كاملة</button>'+
-     '<input id="cs-file" type="file" accept="application/json,.json" style="display:none">'+
-     '<p class="n" id="cs-state"></p>'+
-   '</div>';
-  D.body.appendChild(wrap);
-  if(c){ el('cs-url').value=c.url; el('cs-pass').value=c.pass; }
-  el('cs-state').textContent = c
-     ? ('المزامنة شغالة على '+base(c)+(lastOk?(' · آخر مزامنة '+new Date(lastOk).toLocaleTimeString('ar-EG')):''))
-     : 'المزامنة مش مفعّلة. الصق رابط قاعدة البيانات وكلمة السر مرة واحدة على كل جهاز.';
-  el('cs-x').onclick=function(){ wrap.remove(); };
-  wrap.onclick=function(ev){ if(ev.target===wrap)wrap.remove(); };
-  el('cs-go').onclick=function(){ setup(); };
-  el('cs-now').onclick=function(){ msg('بيزامن...'); pull(false).then(function(ok){ if(ok!==false)msg('تمام ✓',true); }); };
-  el('cs-off').onclick=function(){
-    if(!confirm('هتوقف المزامنة على الجهاز ده. البيانات المحلية هتفضل زي ما هي.'))return;
-    rawRemove(CFG); rawRemove(META); setState('off'); msg('المزامنة وقفت.',true);
-    setTimeout(function(){ wrap.remove(); },700);
-  };
-  el('cs-exp').onclick=function(){ exportAll(); };
-  el('cs-imp').onclick=function(){ el('cs-file').click(); };
-  el('cs-file').onchange=function(ev){ var f=ev.target.files[0]; if(f)importAll(f); };
-}
-
-function setup(){
-  var u=(el('cs-url').value||'').trim();
-  var p=(el('cs-pass').value||'').trim();
-  var okUrl=/^https:\/\/[^\s/]+/i.test(u)||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(u.replace(/\/+$/,''));
-  if(!okUrl)return msg('الصق رابط قاعدة البيانات كامل، لازم يبدأ بـ https://');
-  if(p.length<8)return msg('كلمة السر قصيرة — خليها ٤ كلمات على الأقل.');
-  if(!cryptoOK)return msg('المزامنة محتاجة تفتح الموقع من الرابط (https) مش من ملف على الموبايل.');
-  msg('بنجهّز...',true);
-  vaultId(p).then(function(id){
-    putCfg({url:u.replace(/\/+$/,''),pass:p,id:id});
-    var m=getMeta();
-    allKeys().forEach(function(k){ if(!m[k]||!m[k].t){ m[k]={t:Date.now(),p:0,h:0}; } });
-    putMeta(m);
-    setState('sync');
-    return pull(true);
-  }).then(function(ok){
-    if(ok===false)return;
-    msg('تمام ✓ المزامنة شغالة',true);
-    var st=el('cs-state'), cc=getCfg();
-    if(st&&cc)st.textContent='المزامنة شغالة على '+base(cc)+' · آخر مزامنة '+new Date().toLocaleTimeString('ar-EG');
-    setState('ok');
-  }).catch(function(e){ msg('حصل خطأ: '+(e&&e.message||'')); });
-}
-
-function exportAll(){
-  var o={app:'bac-backup',v:1,at:new Date().toISOString(),keys:{}};
-  allKeys().forEach(function(k){ o.keys[k]=rawGet(k); });
-  var blob=new Blob([JSON.stringify(o)],{type:'application/json'});
-  var a=D.createElement('a');
-  a.href=URL.createObjectURL(blob);
-  a.download='bac-backup-'+new Date().toISOString().slice(0,10)+'.json';
-  D.body.appendChild(a); a.click();
-  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },1200);
-  msg('اتنزل ملف النسخة ✓',true);
-}
-function importAll(file){
-  var rd=new FileReader();
-  rd.onload=function(){
-    try{
-      var o=JSON.parse(rd.result);
-      var src=o&&o.keys?o.keys:null;
-      if(!src||typeof src!=='object')throw 0;
-      var n=0;
-      Object.keys(src).forEach(function(k){ if(isKey(k)&&typeof src[k]==='string'){ rawSet(k,src[k]); n++; } });
-      alert('اترجعت '+n+' عنصر. التطبيق هيتحدّث دلوقتي.');
-      location.reload();
-    }catch(e){ alert('الملف ده مش نسخة احتياطية صحيحة.'); }
-  };
-  rd.readAsText(file);
-}
-
-/* ---------- wire up ---------- */
-function boot(){
-  css();
-  badge=D.createElement('button');
-  badge.type='button'; badge.id='cs-badge'; badge.setAttribute('aria-label','المزامنة السحابية');
-  badge.onclick=openPanel;
-  D.body.appendChild(badge);
-  setState(getCfg()?(cryptoOK?'ok':'err'):'off');
-  if(getCfg()&&cryptoOK){ setTimeout(function(){ pull(true); },1200); }
-  setInterval(function(){ if(getCfg()&&D.visibilityState==='visible'&&!busy)pull(false); },90000);
-  D.addEventListener('visibilitychange',function(){
-    if(!getCfg())return;
-    if(D.visibilityState==='visible')pull(false); else if(!busy)push(false);
-  });
-  W.addEventListener('online',function(){ if(getCfg())pull(false); });
-}
-
-/* أي كتابة على بيانات التطبيق (bac.*) تتعلّم كمعدّلة وتتبعت للسحابة */
-(function(){
-  var proto=W.Storage&&W.Storage.prototype;
-  if(!proto||!proto.setItem||!proto.removeItem)return;
-  var ps=proto.setItem, pr=proto.removeItem;
-  proto.setItem=function(k,v){
-    ps.call(this,k,v);
-    if(this===localStorage){ try{ if(isKey(k))markDirty(k); }catch(e){} }
-  };
-  proto.removeItem=function(k){
-    pr.call(this,k);
-    if(this===localStorage){ try{ if(isKey(k))markDirty(k); }catch(e){} }
-  };
-})();
-
-if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',boot);
-else setTimeout(boot,60);
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',load);
+else setTimeout(load,0);
 })();
 </script>
 
