@@ -3733,6 +3733,11 @@ function dbPut(p,v){
   return fetch(DBURL+p+'.json?auth='+encodeURIComponent(t),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)})
     .then(function(r){return r.ok;},function(){return false;});
 }
+function dbPatch(p,v){
+  var t=tok(); if(!t)return Promise.resolve(false);
+  return fetch(DBURL+p+'.json?auth='+encodeURIComponent(t),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)})
+    .then(function(r){return r.ok;},function(){return false;});
+}
 function toast(t){
   var d=document.querySelector('.pl-toast');
   if(!d){d=mk('div','pl-toast');document.body.appendChild(d);}
@@ -3777,7 +3782,7 @@ function purchase(ids,total,label){
     var next={v:(Number(a.v)||0)+1,bal:bal-total,ents:Object.assign({},a.ents||{})};
     var now=Date.now();
     ids.forEach(function(id){next.ents[id]=now;});
-    return dbPut('/acct/'+UID,next).then(function(ok){
+    return dbPatch('/acct/'+UID,next).then(function(ok){
       if(!ok)throw {code:'RACE'};
       ACCT=next;
       return next;
@@ -4060,7 +4065,7 @@ function renderAdm(){
           dbGet('/acct/'+uid).then(function(a){
             a=a||{v:0,bal:0,ents:{}};
             var next={v:(Number(a.v)||0)+1,bal:Number(a.bal||0)+Number(it.amount),ents:a.ents||{}};
-            return dbPut('/acct/'+uid,next).then(function(ok2){
+            return dbPatch('/acct/'+uid,next).then(function(ok2){
               if(!ok2){toast('مش قادر أضيف الرصيد.');return;}
               it.status='approved';
               dbPut('/topups/'+uid+'/'+tid,it).then(function(){toast('اتضاف الرصيد ✓');renderAdm();});
@@ -4258,7 +4263,7 @@ refresh().then(function(ok){
   var a=document.querySelector('#wal [data-wt="adm"]');
   if(a)a.hidden=!ADMIN;
 });
-window.__3x3={refresh:refresh,purchase:purchase,loadContent:loadContent,openWallet:openWallet,state:function(){return {ACCT:ACCT,CFG:CFG,ADMIN:ADMIN,UID:UID};}};
+window.__3x3={refresh:refresh,purchase:purchase,loadContent:loadContent,openWallet:openWallet,openProject:openProject,state:function(){return {ACCT:ACCT,CFG:CFG,ADMIN:ADMIN,UID:UID};}};
 })();
 </script>
 <script id="ready-meta">
@@ -4426,5 +4431,233 @@ document.addEventListener('click',function(e){
 },true);
 })();
 </script>
+<script id="search-filter">/* بحث وفلترة في كل الأبحاث: بالمادة وبالصف، من أي صفحة. */
+(function(){
+'use strict';
+var GRADE_DEF='الصف الثاني التانوي';
+GRADE_DEF='الصف الثاني الثانوي';
+function db(){ return window.DB||[]; }
+function gradeOf(s){ return s.grade||GRADE_DEF; }
+function price(){ try{ return (window.__3x3.state().CFG||{}).single||50; }catch(e){ return 50; } }
+function owns(sid){ try{ var st=window.__3x3.state(); return !!(st.ADMIN||(st.ACCT&&st.ACCT.ents&&st.ACCT.ents[sid])); }catch(e){ return false; } }
+function esc(x){ return String(x==null?'':x).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+
+function grades(){
+  var seen={}, out=[];
+  db().forEach(function(s){ var g=gradeOf(s); if(!seen[g]){ seen[g]=1; out.push(g); } });
+  return out;
+}
+
+function build(){
+  var pick=document.getElementById('pick');
+  if(!pick) return;
+  var search=pick.querySelector('.search');
+  if(!search||document.getElementById('qbar')) return;
+  var subs=db().map(function(s){ return '<option value="'+esc(s.id)+'">'+esc(s.name||s.id)+'</option>'; }).join('');
+  var gr=grades().map(function(g){ return '<option value="'+esc(g)+'">'+esc(g)+'</option>'; }).join('');
+  var bar=document.createElement('div');
+  bar.id='qbar'; bar.className='qbar';
+  bar.innerHTML='<label>المادة<select id="qSubj"><option value="*">كل المواد</option>'+subs+'</select></label>'
+    +'<label>الصف<select id="qGrade"><option value="*">كل الصفوف</option>'+gr+'</select></label>';
+  var res=document.createElement('section');
+  res.id='qres'; res.hidden=true;
+  search.parentNode.insertBefore(bar, search.nextSibling);
+  search.parentNode.insertBefore(res, bar.nextSibling);
+  ['qSubj','qGrade'].forEach(function(id){
+    document.getElementById(id).addEventListener('change',run);
+  });
+  var inp=document.getElementById('qInput');
+  if(inp) inp.addEventListener('input',function(){ setTimeout(run,0); });
+  var st=document.createElement('style');
+  st.textContent='.qbar{display:flex;gap:8px;margin:10px 2px 4px;flex-wrap:wrap}'
+   +'.qbar label{flex:1 1 44%;display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted);font-weight:700}'
+   +'.qbar select{font:inherit;font-size:13px;padding:9px 10px;border-radius:11px;border:1px solid var(--line);background:var(--field);color:var(--text)}'
+   +'#pick.qmode .step,#pick.qmode .picktabs{display:none!important}'
+   +'#qres{margin:6px 0 8px}'
+   +'#qres .qhd{font-size:12.5px;color:var(--muted);margin:6px 4px 8px;font-weight:700}'
+   +'#qres .qrow{display:flex;width:100%;gap:10px;align-items:center;text-align:start;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:0 0 8px;font:inherit;cursor:pointer}'
+   +'#qres .qrow .no{flex:none;width:26px;height:26px;border-radius:9px;background:var(--field);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:var(--ink2)}'
+   +'#qres .qrow .tx{flex:1 1 auto;min-width:0}'
+   +'#qres .qrow .tx b{display:block;font-size:13px;font-weight:800;color:var(--ink);line-height:1.5}'
+   +'#qres .qrow .tx i{display:block;font-style:normal;font-size:11.5px;color:var(--muted);margin-top:2px}'
+   +'#qres .qrow .qtag{flex:none;font-size:11px;font-weight:800;color:var(--o2);background:var(--o-soft);border-radius:8px;padding:3px 7px}'
+   +'#qres .qrow .qtag.ok{color:#1f7a41;background:#eaf6ee}';
+  document.head.appendChild(st);
+}
+
+function run(){
+  var pick=document.getElementById('pick'), res=document.getElementById('qres');
+  if(!pick||!res) return;
+  var inp=document.getElementById('qInput');
+  var q=String(inp&&inp.value||'').trim().toLowerCase();
+  var subj=document.getElementById('qSubj').value;
+  var grade=document.getElementById('qGrade').value;
+  var active=(q.length>=2)||subj!=='*'||grade!=='*';
+  if(!active){
+    pick.classList.remove('qmode'); res.hidden=true; res.innerHTML='';
+    return;
+  }
+  var out=[], i, k;
+  for(i=0;i<db().length;i++){
+    var s=db()[i];
+    if(subj!=='*'&&s.id!==subj) continue;
+    if(grade!=='*'&&gradeOf(s)!==grade) continue;
+    var prs=s.projects||[];
+    for(k=0;k<prs.length;k++){
+      var p=prs[k];
+      var hay=(s.name+' '+(s.name_en||'')+' '+(p.title||'')+' '+(p.q||'')+' '+(p.unit||'')).toLowerCase();
+      if(q&&hay.indexOf(q)<0) continue;
+      out.push({sid:s.id,sname:s.name||s.id,n:p.n,title:p.title||''});
+    }
+  }
+  var p1=price(), ownedTag;
+  var html='<div class="qhd">'+out.length+' نتيجة</div>';
+  if(!out.length) html+='<div class="qhd">مفيش أبحاث مطابقة. جرّب كلمة أقصر أو غيّر المادة.</div>';
+  for(i=0;i<out.length&&i<60;i++){
+    var r=out[i], ow=owns(r.sid);
+    html+='<button type="button" class="qrow" data-qsid="'+esc(r.sid)+'" data-qn="'+r.n+'">'
+      +'<span class="no">'+r.n+'</span>'
+      +'<span class="tx"><b>'+esc(r.title)+'</b><i>'+esc(r.sname)+'</i></span>'
+      +'<span class="qtag'+(ow?' ok':'')+'">'+(ow?'مفتوحة ✓':p1+' ج.م')+'</span></button>';
+  }
+  res.innerHTML=html;
+  res.hidden=false;
+  pick.classList.add('qmode');
+}
+
+document.addEventListener('click',function(e){
+  var t=e.target&&e.target.closest?e.target.closest('#qres .qrow'):null;
+  if(!t) return;
+  e.preventDefault(); e.stopPropagation();
+  var sid=t.getAttribute('data-qsid'), n=parseInt(t.getAttribute('data-qn'),10);
+  if(!sid||!n) return;
+  if(window.__3x3&&window.__3x3.openProject){ window.__3x3.openProject(sid,n); }
+});
+
+function boot(){
+  build();
+  try{
+    new MutationObserver(function(){
+      if(!document.getElementById('qbar')) build();
+      var pick=document.getElementById('pick');
+      if(pick&&!pick.classList.contains('qmode')){ var res=document.getElementById('qres'); if(res&&!res.hidden){ res.hidden=true; res.innerHTML=''; } }
+    }).observe(document.body,{childList:true,subtree:true});
+  }catch(e){}
+}
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot);
+else setTimeout(boot,300);
+})();
+</script>
+
+<script id="codes">/* أكواد الخصم والإحالة — الرصيد بيزيد بقيمة الكود مرة واحدة لكل حساب، والقواعد هي اللي بتراقب. */
+(function(){
+'use strict';
+var DB='https://x3-platform-abc19-default-rtdb.firebaseio.com', SKEY='bp_sess_v1';
+function tok(){ try{ var s=JSON.parse(localStorage.getItem(SKEY)||'null'); return s&&s.id; }catch(e){ return null; } }
+function S(){ return (window.__3x3&&window.__3x3.state)?window.__3x3.state():null; }
+function jget(p){ var t=tok(); if(!t)return Promise.resolve(null); return fetch(DB+p+'.json?auth='+encodeURIComponent(t),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;},function(){return null;}); }
+function jsend(p,m,v){ var t=tok(); if(!t)return Promise.resolve(false); return fetch(DB+p+'.json?auth='+encodeURIComponent(t),{method:m,headers:{'Content-Type':'application/json'},body:JSON.stringify(v)}).then(function(r){return r.ok;},function(){return false;}); }
+function money(n){ n=Math.round((Number(n)||0)*100)/100; return (n%1?n.toFixed(2):String(n))+' ج.م'; }
+function el(t,c,h){ var e=document.createElement(t); if(c)e.className=c; if(h!=null)e.innerHTML=h; return e; }
+
+function box(){
+  var w=el('div','cd-card');
+  w.style.cssText='background:var(--card,#fff);border:1px solid var(--line,#e6e8ec);border-radius:16px;padding:14px;margin-top:12px';
+  w.innerHTML='<div style="font-weight:800;font-size:14px;margin-bottom:8px">عندك كود خصم؟</div>'
+    +'<div style="display:flex;gap:8px"><input id="codeIn" placeholder="اكتب الكود" style="flex:1;border:1px solid var(--line,#e6e8ec);border-radius:12px;padding:11px;font:inherit;text-transform:uppercase" maxlength="24">'
+    +'<button id="codeBtn" type="button" style="border:0;border-radius:12px;padding:0 18px;background:#FF6A00;color:#fff;font-weight:800;font:inherit">تفعيل</button></div>'
+    +'<div id="codeMsg" style="font-size:12px;color:#6b7280;margin-top:8px"></div>';
+  w.querySelector('#codeBtn').addEventListener('click',redeem);
+  return w;
+}
+function msg(t,bad){ var m=document.getElementById('codeMsg'); if(m){ m.textContent=t; m.style.color=bad?'#c0392b':'#128a4a'; } else alert(t); }
+
+function redeem(){
+  var s=S(); if(!s||!s.UID){ msg('سجّل دخول الأول.',1); return; }
+  var inp=document.getElementById('codeIn'); var code=String(inp&&inp.value||'').trim().toUpperCase();
+  if(code.length<3){ msg('اكتب كود صحيح.',1); return; }
+  var b=document.getElementById('codeBtn'); if(b){ b.disabled=true; b.textContent='...'; }
+  jget('/config/codes/'+encodeURIComponent(code)).then(function(c){
+    if(!c||c.active!==true){ throw {m:'الكود ده مش شغال.'}; }
+    var val=Number(c.val||0); if(!(val>0)) throw {m:'الكود ده مش شغال.'};
+    return jget('/acct/'+s.UID).then(function(a){
+      a=a||{v:0,bal:0};
+      if(a.used&&a.used[code]) throw {m:'الكود ده اتستخدم على حسابك قبل كده.'};
+      var next={v:(Number(a.v)||0)+1, bal:Number(a.bal||0)+val, creditCode:code};
+      next['used/'+code]=Date.now();
+      return jsend('/acct/'+s.UID,'PATCH',next).then(function(ok){
+        if(!ok) throw {m:'مش قادر أفعّل الكود.'};
+        var after=Promise.resolve(true);
+        if(c.kind==='ref'){ after=jsend('/refs/'+s.UID+'/'+encodeURIComponent(code),'PUT',{at:Date.now(),code:code}); }
+        return after.then(function(){
+          if(window.__3x3&&window.__3x3.refresh) return window.__3x3.refresh();
+        }).then(function(){
+          msg('تم ✓ اتضاف '+money(val)+' لرصيدك.');
+          if(inp) inp.value='';
+        });
+      });
+    });
+  }).catch(function(e){ msg((e&&e.m)||'حصلت مشكلة، جرّب تاني.',1); })
+   .then(function(){ if(b){ b.disabled=false; b.textContent='تفعيل'; } });
+}
+
+/* ---------- لوحة الأدمن: إنشاء الأكواد ---------- */
+function admBox(){
+  var w=el('div','cd-adm');
+  w.style.cssText='background:var(--card,#fff);border:1px solid var(--line,#e6e8ec);border-radius:16px;padding:14px;margin-top:12px';
+  w.innerHTML='<div style="font-weight:800;font-size:14px;margin-bottom:8px">أكواد الخصم والإحالة</div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap">'
+    +'<input id="cdCode" placeholder="الكود" style="flex:1;min-width:110px;border:1px solid var(--line,#e6e8ec);border-radius:12px;padding:10px;font:inherit;text-transform:uppercase" maxlength="24">'
+    +'<input id="cdVal" type="number" placeholder="القيمة" style="width:90px;border:1px solid var(--line,#e6e8ec);border-radius:12px;padding:10px;font:inherit">'
+    +'<select id="cdKind" style="border:1px solid var(--line,#e6e8ec);border-radius:12px;padding:10px;font:inherit"><option value="amt">خصم</option><option value="ref">إحالة</option></select>'
+    +'<button id="cdSave" type="button" style="border:0;border-radius:12px;padding:0 16px;background:#FF6A00;color:#fff;font-weight:800;font:inherit">حفظ</button>'
+    +'</div><div id="cdList" style="margin-top:10px;font-size:13px"></div>';
+  w.querySelector('#cdSave').addEventListener('click',function(){
+    var code=String((document.getElementById('cdCode')||{}).value||'').trim().toUpperCase();
+    var val=Number((document.getElementById('cdVal')||{}).value||0);
+    var kind=(document.getElementById('cdKind')||{}).value||'amt';
+    if(code.length<3){ alert('اكتب كود من 3 حروف على الأقل.'); return; }
+    if(!(val>0)){ alert('اكتب قيمة أكبر من صفر.'); return; }
+    jsend('/config/codes/'+encodeURIComponent(code),'PUT',{kind:kind,val:val,active:true}).then(function(ok){
+      alert(ok?'اتحفظ الكود ✓':'مش قادر أحفظ الكود.');
+      if(ok){ document.getElementById('cdCode').value=''; document.getElementById('cdVal').value=''; list(); }
+    });
+  });
+  return w;
+}
+function list(){
+  var box=document.getElementById('cdList'); if(!box) return;
+  jget('/config/codes').then(function(cs){
+    if(!cs){ box.innerHTML='<span style="color:#6b7280">مفيش أكواد.</span>'; return; }
+    var keys=Object.keys(cs); if(!keys.length){ box.innerHTML='<span style="color:#6b7280">مفيش أكواد.</span>'; return; }
+    box.innerHTML='';
+    keys.forEach(function(k){
+      var c=cs[k]||{}; var row=el('div','');
+      row.style.cssText='display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line,#eef0f3)';
+      row.innerHTML='<b style="flex:1">'+k+'</b><span>'+(c.kind==='ref'?'إحالة':'خصم')+' · '+money(c.val)+'</span>';
+      var t=el('button','',c.active?'موقوف':'مفعّل');
+      t.type='button'; t.style.cssText='border:0;border-radius:10px;padding:6px 10px;font:inherit;font-weight:700;background:'+(c.active?'#eef2f7':'#e8f7ee')+';color:'+(c.active?'#4b5563':'#128a4a');
+      t.addEventListener('click',function(){
+        jsend('/config/codes/'+encodeURIComponent(k),'PUT',{kind:c.kind||'amt',val:Number(c.val||0),active:!c.active}).then(function(ok){ if(ok) list(); });
+      });
+      row.appendChild(t); box.appendChild(row);
+    });
+  });
+}
+
+function scan(){
+  try{
+    var s=S(); if(!s||!s.UID) return;
+    var bal=document.getElementById('wt-bal');
+    if(bal&&!document.getElementById('codeIn')) bal.appendChild(box());
+    var adm=document.getElementById('wt-adm');
+    if(s.ADMIN&&adm&&!document.getElementById('cdCode')){ adm.appendChild(admBox()); list(); }
+  }catch(e){}
+}
+function boot(){ scan(); try{ new MutationObserver(function(){ scan(); }).observe(document.body,{childList:true,subtree:true}); }catch(e){} }
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot); else setTimeout(boot,700);
+})();
+</script>
+
 </body>
 </html>
