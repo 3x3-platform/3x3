@@ -3797,6 +3797,30 @@ var CONTENT={};
 function $(id){return document.getElementById(id);}
 function mk(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
 function money(n){n=Math.round((Number(n)||0)*100)/100;return (n%1?n.toFixed(2):String(n))+' ج.م';}
+function esc(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+/* تأكيد قبل أي خصم: مفيش فلوس بتطلع من المحفظة من غير ضغطة تأكيد واحدة صريحة. */
+function askPay(ids,total,label){
+  return new Promise(function(resolve){
+    var names=(ids||[]).map(function(id){return nameOf(id);}).join('، ');
+    var bal=Number(ACCT.bal||0), amt=Number(total)||0;
+    var box=mk('div','gate-bg'); box.id='payConfirm';
+    box.innerHTML='<div class="gate-card" role="dialog" aria-modal="true" aria-labelledby="payT">'+
+      '<div class="gate-ic">💳</div>'+
+      '<h3 id="payT">تأكيد الدفع</h3>'+
+      '<div class="gate-p">'+esc(label||'شراء')+(names?'<br>'+esc(names):'')+'</div>'+
+      '<div class="gate-b">هيتخصم <b>'+esc(money(amt))+'</b> من رصيدك ('+esc(money(bal))+')، ويفضل <b>'+esc(money(Math.max(0,bal-amt)))+'</b>.</div>'+
+      '<div class="gate-a">'+
+        '<button type="button" class="gate-go" id="payYes">ادفع '+esc(money(amt))+'</button>'+
+        '<button type="button" class="gate-x" id="payNo">رجوع</button>'+
+      '</div></div>';
+    document.body.appendChild(box);
+    var settled=false;
+    function done(v){ if(settled)return; settled=true; if(box.parentNode)box.parentNode.removeChild(box); resolve(v); }
+    box.addEventListener('click',function(e){if(e.target===box)done(false);});
+    $('payNo').addEventListener('click',function(){done(false);});
+    $('payYes').addEventListener('click',function(){ this.disabled=true; this.textContent='بيتخصم…'; done(true); });
+  });
+}
 function sess(){try{return JSON.parse(localStorage.getItem(SKEY)||'null');}catch(e){return null;}}
 function tok(){var s=sess();return s?s.id:null;}
 var APIKEY='AIzaSyC-vGlfh_RUQBHHWAV7DvQVbc4P1v3MHSg';
@@ -3944,6 +3968,12 @@ function logOrder(ids,total){
 }
 
 function purchase(ids,total,label){
+  return askPay(ids,total,label).then(function(ok){
+    if(!ok)throw {code:'CANCELLED'};
+    return doPurchase(ids,total,label);
+  });
+}
+function doPurchase(ids,total,label){
   return dbGet('/acct/'+UID).then(function(a){
     a=a||{v:0,bal:0,ents:{}};
     var bal=Number(a.bal||0);
@@ -4032,6 +4062,7 @@ function openProject(sid,n){
           toast('تم ✓ الرصيد بقى '+money(ACCT.bal));
           return openProject(sid,n);
         }).catch(function(e2){
+          if(e2&&e2.code==='CANCELLED')return;
           showGate(sid,e2&&e2.code==='BAL'?null:'الدفع متمشّ، جرّب تاني.');
         });
       }
@@ -4197,6 +4228,7 @@ function renderStore(){
       PKG.n=null; PKG.sel={}; showTab('store');
     }).catch(function(e){
       buy.disabled=false;
+      if(e&&e.code==='CANCELLED')return;
       if(e&&e.code==='BAL')showGate(ids[0]);
       else if(e&&e.code==='OWNED'){toast('في مادة منهم مفتوحة عندك بالفعل.');showTab('store');}
       else toast('الدفع متمشّ، جرّب تاني.');
