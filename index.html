@@ -1406,7 +1406,7 @@ var KEY = "bac.v2.";
 function $(s,r){return (r||document).querySelector(s);}
 function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));}
 function arNum(n){var d="٠١٢٣٤٥٦٧٨٩";return String(n).replace(/[0-9]/g,function(c){return d[+c];});}
-function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function subjById(id){for(var i=0;i<DB.length;i++){if(DB[i].id===id)return DB[i];}return null;}
 function projOf(sb,n){for(var i=0;i<sb.projects.length;i++){if(sb.projects[i].n===n)return sb.projects[i];}return null;}
 function lang(){return (S.subj&&S.subj.lang)||"ar";}
@@ -4869,6 +4869,7 @@ function S(){ return (window.__3x3&&window.__3x3.state)?window.__3x3.state():nul
 function jget(p){ var t=tok(); if(!t)return Promise.resolve(null); return fetch(DB+p+'.json?auth='+encodeURIComponent(t),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;},function(){return null;}); }
 function jsend(p,m,v){ var t=tok(); if(!t)return Promise.resolve(false); return fetch(DB+p+'.json?auth='+encodeURIComponent(t),{method:m,headers:{'Content-Type':'application/json'},body:JSON.stringify(v)}).then(function(r){return r.ok;},function(){return false;}); }
 function money(n){ n=Math.round((Number(n)||0)*100)/100; return (n%1?n.toFixed(2):String(n))+' ج.م'; }
+function esc(x){ return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
 function el(t,c,h){ var e=document.createElement(t); if(c)e.className=c; if(h!=null)e.innerHTML=h; return e; }
 
 function box(){
@@ -4945,7 +4946,7 @@ function list(){
     keys.forEach(function(k){
       var c=cs[k]||{}; var row=el('div','');
       row.style.cssText='display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line,#eef0f3)';
-      row.innerHTML='<b style="flex:1">'+k+'</b><span>'+(c.kind==='ref'?'إحالة':'خصم')+' · '+money(c.val)+'</span>';
+      row.innerHTML='<b style="flex:1">'+esc(k)+'</b><span>'+(c.kind==='ref'?'إحالة':'خصم')+' · '+money(c.val)+'</span>';
       var t=el('button','',c.active?'موقوف':'مفعّل');
       t.type='button'; t.style.cssText='border:0;border-radius:10px;padding:6px 10px;font:inherit;font-weight:700;background:'+(c.active?'#eef2f7':'#e8f7ee')+';color:'+(c.active?'#4b5563':'#128a4a');
       t.addEventListener('click',function(){
@@ -4978,6 +4979,7 @@ function tok(){ try{ var s=JSON.parse(localStorage.getItem(SKEY)||'null'); retur
 function S(){ return (window.__3x3&&window.__3x3.state)?window.__3x3.state():null; }
 function jget(p){ var t=tok(); if(!t)return Promise.resolve(null); return fetch(DB+p+'.json?auth='+encodeURIComponent(t),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;},function(){return null;}); }
 function money(n){ n=Math.round((Number(n)||0)*100)/100; return (n%1?n.toFixed(2):String(n))+' ج.م'; }
+function esc(x){ return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
 function nameOf(id){
   var db=window.DB||[];
   for(var i=0;i<db.length;i++){ if(db[i]&&db[i].id===id) return db[i].name||id; }
@@ -5000,7 +5002,7 @@ function render(){
       var at=Number(o.at||0);
       if(at>=t0) today+=tot;
       if(at>=w0) week+=tot;
-      var sids=o.sids||{}; Object.keys(sids).forEach(function(sid){ per[sid]=(per[sid]||0)+1; });
+      var sids=o.sids||{}; Object.keys(sids).forEach(function(sid){ if(!/^[a-z][a-z0-9_]{1,20}$/.test(sid))return; per[sid]=(per[sid]||0)+1; });
     });
     var top=Object.keys(per).sort(function(a,b){return per[b]-per[a];}).slice(0,3);
     var h='<div style="display:flex;gap:10px;flex-wrap:wrap">'
@@ -5012,7 +5014,7 @@ function render(){
     if(top.length){
       h+='<div style="margin-top:12px;font-weight:700">الأكثر مبيعًا</div>';
       top.forEach(function(sid,i){
-        h+='<div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #eef0f3"><span>'+(i+1)+'. '+nameOf(sid)+'</span><b>'+per[sid]+'</b></div>';
+        h+='<div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid #eef0f3"><span>'+(i+1)+'. '+esc(nameOf(sid))+'</span><b>'+esc(per[sid])+'</b></div>';
       });
     }else{
       h+='<div style="margin-top:12px;color:#6b7280">مفيش مبيعات لسه.</div>';
