@@ -188,6 +188,13 @@ table.ed td input{width:100%;border:0;background:var(--card);color:var(--text);p
 .paper .refs li{font-size:10.5pt;margin-bottom:3pt}
 .paper .cmark{display:flex;align-items:center;gap:4pt;color:#8b929b;font-size:8pt;align-self:flex-start}
 .cmark svg{width:11pt;height:11pt;display:block;flex:none}
+.req{border:1px solid #d9dde3;border-radius:14px;background:#fff;margin:0 0 14px;overflow:hidden}
+.req>summary{cursor:pointer;padding:12px 14px;font-size:15px;color:#14171a;background:#f6f7f9}
+.req>summary::marker{color:#e85c12}
+.reqb{padding:4px 16px 12px}
+.reqb ul{margin:8px 0;padding-inline-start:18px}
+.reqb li{margin:7px 0;line-height:1.75;font-size:14px}
+.reqs{font-size:12px;color:#6b7280;margin:6px 0 0}
 @page{size:A4;margin:18mm 16mm}
 @media print{
   html,body{background:#fff}
@@ -1363,27 +1370,25 @@ var TRACKS = [
  {id:"core",n:"بتدرسها في كل المسارات",e:"Core subjects for all tracks"},
  {id:"med",n:"مسار الطب وعلوم الحياة",e:"Medicine & Life Sciences"},
  {id:"eng",n:"مسار الهندسة وعلوم الحاسب",e:"Engineering & Computer Science"},
- {id:"lang",n:"مسار مدارس اللغات (النسخ الإنجليزية)",e:"Language Schools (English editions)"},
- {id:"biz",n:"مسار الأعمال والاقتصاد (مدارس اللغات)",e:"Business & Economics (Language Schools)"},
- {id:"unstated",n:"مواد تخصصية أخرى",e:"Other specialised subjects"}
+ {id:"biz",n:"مسار الأعمال",e:"Business"},
+ {id:"arts",n:"مسار الآداب والفنون",e:"Arts & Humanities"}
 ];
 /* Subjects in the ministry brief's own order inside each track. */
 var TRACK_ORDER = {
   core:["arabic","hist","skills_en"],
-  med:["chem","phys"],
-  eng:["phys"],
-  lang:["chem_en","phys_en","math_en","biz_en","acct_en","prog_en"],
-  biz:["acct_en","biz_en"],
-  unstated:["prog_ar","math_ar"]
+  med:["phys","math_ar","math_en"],
+  eng:["chem","chem_en","prog_ar","prog_en"],
+  biz:["acct_ar","acct_en","biz_ar","biz_en"],
+  arts:["psych","german","spanish","french"]
 };
 /* Where the brief prints a subject's track, it is used as printed. Where it prints none,
    the subject sits in "unstated" and says so, rather than being given an invented track. */
 var TRACK_FIX = {
-  arabic:["core"], hist:["core"],
-  chem:["med"], phys:["med","eng"], biz:["biz"], acct_ar:["biz"],
-  psych:["arts"], german:["arts"], spanish:["arts"], french:["arts"],
-  prog_ar:["unstated"], math_ar:["unstated"], skills_en:["core"],
-  chem_en:["lang"], phys_en:["lang"], math_en:["lang"], biz_en:["lang"], acct_en:["lang"], prog_en:["lang"]
+  arabic:["core"], hist:["core"], skills_en:["core"],
+  phys:["med"], math_ar:["med"], math_en:["med"],
+  chem:["eng"], chem_en:["eng"], prog_ar:["eng"], prog_en:["eng"],
+  acct_ar:["biz"], acct_en:["biz"], biz_ar:["biz"], biz_en:["biz"],
+  psych:["arts"], german:["arts"], spanish:["arts"], french:["arts"]
 };
 var TRACK_NOTE = {
   hist:"الكتيب مش بيقول مسارها",
@@ -1630,9 +1635,33 @@ function subjRowHTML(s,tid){
     (s.name_en&&s.lang==="en"&&s.name_en!==s.name?' <i>'+esc(s.name_en)+'</i>':'')+
     (ready?'':'<i><span class="tag soon">'+(ar?"لسه بنجهزه":"In progress")+'</span></i>')+'</span></button>';
 }
+/* ===== ministry requirements panel (verified Dec 2026) ===== */
+function reqHTML(){
+  var ar=isAr();
+  var rows = ar ? [
+    "مشروع بحثي واحد لكل مادة. تختار موضوعك من ١٠ موضوعات تطرحها الوزارة في كل مادة، وما يتكرر نفس المشروع داخل الفصل.",
+    "المجموعة من ٣ إلى ٦ طلاب (بيان الوزارة: ٥ كحد أقصى)، وللمجموعة اسم، ولكل طالب دور وأسئلة فرعية، والتقييم فردي مش درجة واحدة للكل.",
+    "٦ جلسات إشرافية + جلسة عرض نهائية بمواعيد موحدة: ٨ ديسمبر، ٢٢ ديسمبر، ١١ يناير، ١٠ فبراير، ٢٢ فبراير، ١٦ مارس، والعرض ٢٩ مارس.",
+    "المشروع ١٥ درجة من ١٠٠ في المادة، ولازم إنجاز ٦٠٪ على الأقل لدخول الفرصة الأولى. دليل المعلم بيقسم التقييم ٥ مراحل × ٢٠٪: صياغة السؤال والفكرة، توزيع الأدوار، جمع المصادر وتحليل الأدلة، المسودة الأولى وتطويرها، المنتج النهائي والعرض.",
+    "التقرير من ٣٠٠٠ إلى ٥٠٠٠ كلمة، و١٥–١٦ صفحة: غلاف، فهرس، مقدمة مشتركة، ٥ أبحاث فردية (صفحتين لكل طالب)، خلاصة مشتركة، مراجع. يتكتب على Word ويتطبع A4، والمسودات بتتحفظ وتراجع مع المعلم قبل التسليم.",
+    "الذكاء الاصطناعي مسموح بحدود لجلب معلومات موثقة، وكل معلومة بمصدرها، والكتاب المدرسي نقطة انطلاق مش نهاية البحث."
+  ] : [
+    "One research project per subject, chosen from the Ministry's 10 topics; no two groups in the same class take the same project.",
+    "Groups of 3 to 6 students (Ministry statement: 5 maximum), with a group name, a defined role and sub-questions for each student, and individual grading.",
+    "Six supervisory sessions plus a final presentation: 8 Dec, 22 Dec, 11 Jan, 10 Feb, 22 Feb, 16 Mar; presentation 29 Mar.",
+    "The project is 15 marks out of 100 in each subject; at least 60% completed is required to sit the first exam round. The teacher guide grades 5 stages at 20% each.",
+    "The report runs 3,000 to 5,000 words and 15 to 16 pages: cover, contents, shared introduction, 5 individual parts (2 pages each), shared conclusion, references. Typed in Word, printed A4, drafts kept for the teacher.",
+    "AI tools are allowed in moderation for documented information, with sources, and the textbook is the starting point."
+  ];
+  var h='<details class="req"><summary><b>'+(ar?"متطلبات الوزارة للمشروع البحثي":"Ministry requirements")+'</b>'+(ar?" — اضغط تشوفها":" — tap to open")+'</summary><div class="reqb"><ul>';
+  rows.forEach(function(r){h+='<li>'+esc(r)+'</li>';});
+  h+='</ul><p class="reqs">'+(ar?"المصدر: بيانات وزارة التربية والتعليم والتعليم الفني وتعميمات المدارس، ديسمبر ٢٠٢٦.":"Source: Egyptian Ministry of Education statements and school circulars, December 2026.")+'</p></div></details>';
+  return h;
+}
 function renderPick(){
   var ar=isAr(),pg=S.pick||"core",h="";
   window.__rerenderPick=function(){ try{ if(S.view==="pick") renderPick(); }catch(e){} };
+  h+=reqHTML();
   h+='<div class="picktabs">'+
      '<button class="ptab'+(pg==="core"?" on":"")+'" data-pick="core">'+(ar?"المواد الأساسية":"Core subjects")+'</button>'+
      '<button class="ptab'+(pg==="spec"?" on":"")+'" data-pick="spec">'+(ar?"المواد التخصصية":"Specialised subjects")+'</button></div>';
@@ -1653,6 +1682,10 @@ function renderPick(){
       list.forEach(function(s){h+=subjRowHTML(s,t.id);});
       h+='</div></div>';
     });
+    if(!pickOrder("arts").length){
+      step++;
+      h+='<div class="step"><h2>'+(ar?"مسار الآداب والفنون":"Arts & Humanities")+'</h2><div class="note">'+(ar?"علم النفس واللغة الأجنبية الثانية: المشروعات لسه بتتجهز ومش متاحة على الموقع دلوقتي. لو ده مسارك، متعتمدش على الموقع في المادتين دول.":"Psychology and the second foreign language are not on the site yet.")+'</div></div>';
+    }
   }
   h+=idBlockHTML(step+1);
   if(S.subj){
@@ -1984,7 +2017,8 @@ function metaHTML(){
     '<div class="row2">'+
     '<div class="f"><label>'+(ar?"تاريخ البدء":"Start date")+'</label><input dir="ltr" data-dt="start" value="'+esc(d.start||"")+'" placeholder="'+(ar?"٢٠٢٦/١٠/٥":"2026/10/05")+'"></div>'+
     '<div class="f"><label>'+(ar?"تاريخ التسليم":"Submission date")+'</label><input dir="ltr" data-dt="due" value="'+esc(d.due||"")+'" placeholder="'+(ar?"٢٠٢٦/١١/٢٠":"2026/11/20")+'"></div></div>'+
-    '<div class="f"><label>'+(ar?"كام صفحة لكل طالب":"Length per student")+'</label><select data-len>'+opts+'</select></div></div>';
+    '<div class="f"><label>'+(ar?"كام صفحة لكل طالب":"Length per student")+'</label><select data-len>'+opts+'</select></div>'+
+    '<div class="note">'+(ar?"مواعيد جلسات الوزارة: ٨ ديسمبر، ٢٢ ديسمبر، ١١ يناير، ١٠ فبراير، ٢٢ فبراير، ١٦ مارس، والعرض ٢٩ مارس. التقرير كله من ٣٠٠٠ لـ٥٠٠٠ كلمة.":"Ministry session dates: 8 Dec, 22 Dec, 11 Jan, 10 Feb, 22 Feb, 16 Mar; presentation 29 Mar. Whole report 3,000 to 5,000 words.")+'</div></div>';
 }
 function verChips(i){
   var p=S.proj,vs=(p&&p.vers)||[],ar=isAr();
